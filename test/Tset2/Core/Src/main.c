@@ -24,6 +24,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "stdio.h"
+#include "ringbuf.h"
+
 
 /* USER CODE END Includes */
 
@@ -45,6 +47,19 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+volatile uint8_t rx_byte;
+volatile uint8_t cmd = 0;
+volatile uint8_t cmd_ready = 0;
+volatile uint32_t rx_count = 0;
+volatile char line[32];
+volatile uint8_t line_index = 0;
+volatile uint8_t line_ready = 0;
+volatile uint32_t err_count = 0;
+volatile uint32_t err_code = 0;
+rb_t uart_rb;
+uint32_t total_drained = 0;
+uint32_t last_print = 0;
+
 
 /* USER CODE END PV */
 
@@ -92,6 +107,8 @@ int main(void)
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
+  rb_init(&uart_rb);
+  HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
 
   /* USER CODE END 2 */
 
@@ -100,11 +117,43 @@ int main(void)
   while (1)
   {
     /* USER CODE END WHILE */
-      HAL_UART_Transmit(&huart1, &tx, 1, 100U);
-      printf("hello\r\n");
-      HAL_Delay(1000);
+      //HAL_UART_Transmit(&huart1, &tx, 1, 100U);
+      //printf("hello\r\n");
+      
 
     /* USER CODE BEGIN 3 */
+      
+              uint8_t b;
+        uint32_t drained = 0;
+      HAL_Delay(50);
+
+        while (rb_get(&uart_rb, &b) == 0)
+        {
+            drained++;
+            total_drained ++;
+            
+        }
+
+        if (HAL_GetTick() - last_print >= 4000U)
+        {
+             last_print = HAL_GetTick();
+        printf("rx=%u drained=%u used=%u drop=%u err=%u code=0x%08X\r\n",
+               (unsigned)rx_count,
+               (unsigned)total_drained,
+               (unsigned)rb_used(&uart_rb),
+               (unsigned)uart_rb.dropped,
+               (unsigned)err_count,
+               (unsigned)err_code);
+        }
+      
+     /* if(line_ready)
+      {
+           line_ready = 0;
+          printf("RX = %s\r\n", (char *)line);
+      }  */
+      
+      
+      
   }
   /* USER CODE END 3 */
 }
@@ -163,6 +212,58 @@ int fputc(int ch, FILE *f)
     HAL_UART_Transmit(&huart1, &c, 1, 100u);
     return ch;
 }
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    
+       
+    if(huart->Instance == USART1)
+    {
+       /* if((rx_byte == '\n' || rx_byte == '\r') && line_index > 0)
+        {
+             line[line_index] = '\0';
+            line_ready = 1;
+            line_index = 0;
+        }
+        else if(line_index < sizeof(line) - 1)
+        {
+             line[line_index] = rx_byte;
+            line_index++;
+        }
+            */
+        
+        
+        
+       
+        if (huart->ErrorCode == HAL_UART_ERROR_NONE)
+    {
+          rx_count++;
+        rb_put(&uart_rb , rx_byte);
+        
+        HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
+       
+        
+    }
+    }
+    
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+     if (huart->Instance == USART1)
+     {
+          err_count++;
+         err_code = huart->ErrorCode;
+         
+
+          __HAL_UART_CLEAR_OREFLAG(huart);
+         if(huart->RxState == HAL_UART_STATE_READY)
+             HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
+         
+         
+     }
+}
+
 
 /* USER CODE END 4 */
 
