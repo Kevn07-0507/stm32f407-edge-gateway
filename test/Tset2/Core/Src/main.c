@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "dma.h"
 #include "usart.h"
 #include "gpio.h"
 
@@ -25,6 +26,8 @@
 /* USER CODE BEGIN Includes */
 #include "stdio.h"
 #include "ringbuf.h"
+#include "crc16.h"
+#include "protocol.h"
 
 
 /* USER CODE END Includes */
@@ -59,6 +62,19 @@ volatile uint32_t err_code = 0;
 rb_t uart_rb;
 uint32_t total_drained = 0;
 uint32_t last_print = 0;
+uint8_t dma_buf[256];          /* DMA 直接写入，必须普通 SRAM */
+volatile uint16_t frame_len = 0;
+volatile uint8_t frame_ready = 0;
+
+
+volatile uint32_t app_frames = 0;
+volatile uint8_t  last_cmd = 0;
+volatile uint8_t  last_seq = 0;
+volatile uint8_t  last_len = 0;
+
+volatile uint32_t seq_errors = 0;
+uint8_t seq_started = 0;
+uint8_t expected_seq = 0;
 
 
 /* USER CODE END PV */
@@ -105,11 +121,31 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   rb_init(&uart_rb);
-  HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
+  
+   protocol_init();
+   
+   seq_errors = 0;
+    seq_started = 0;
+    expected_seq = 0;
+  
+  
+  
+  //HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
+  HAL_UARTEx_ReceiveToIdle_DMA(&huart1 , dma_buf , sizeof((dma_buf)));
+  
+   uint8_t t1[] = {0x04, 0x01, 0x00, 0x11, 0x22};
+    uint8_t t2[] = {0x03, 0x01, 0x00, 0x11};
+    uint8_t t3[] = {0x06, 0x02, 0x01, 0x11, 0x22, 0x33, 0x44};
 
+   /* printf("crc1=%04X\r\n", crc16_ccitt_false(t1, sizeof(t1)));
+    printf("crc2=%04X\r\n", crc16_ccitt_false(t2, sizeof(t2)));
+    printf("crc3=%04X\r\n", crc16_ccitt_false(t3, sizeof(t3)));    */
+  
+  
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -117,33 +153,39 @@ int main(void)
   while (1)
   {
     /* USER CODE END WHILE */
-      //HAL_UART_Transmit(&huart1, &tx, 1, 100U);
-      //printf("hello\r\n");
-      
 
     /* USER CODE BEGIN 3 */
       
               uint8_t b;
         uint32_t drained = 0;
-      HAL_Delay(50);
+      //HAL_Delay(50);
 
         while (rb_get(&uart_rb, &b) == 0)
         {
             drained++;
             total_drained ++;
+            protocol_feed(b);
             
         }
 
         if (HAL_GetTick() - last_print >= 4000U)
         {
              last_print = HAL_GetTick();
-        printf("rx=%u drained=%u used=%u drop=%u err=%u code=0x%08X\r\n",
-               (unsigned)rx_count,
-               (unsigned)total_drained,
-               (unsigned)rb_used(&uart_rb),
-               (unsigned)uart_rb.dropped,
-               (unsigned)err_count,
-               (unsigned)err_code);
+       printf("rx=%u drained=%u used=%u drop=%u frame=%u good=%u app=%u crc=%u len=%u cmd=%u seq=%u err=%u code=%u seqerr=%u \r\n",
+       (unsigned)rx_count,
+       (unsigned)total_drained,
+       (unsigned)rb_used(&uart_rb),
+       (unsigned)uart_rb.dropped,
+       (unsigned)frame_len,
+       (unsigned)protocol_good_frames(),
+       (unsigned)app_frames,
+       (unsigned)protocol_crc_errors(),
+       (unsigned)protocol_len_errors(),
+       (unsigned)last_cmd,
+       (unsigned)last_seq,
+       (unsigned)err_count,
+       (unsigned)err_code,
+       (unsigned)seq_errors);
         }
       
      /* if(line_ready)
@@ -212,14 +254,14 @@ int fputc(int ch, FILE *f)
     HAL_UART_Transmit(&huart1, &c, 1, 100u);
     return ch;
 }
-
+  /*
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     
        
     if(huart->Instance == USART1)
     {
-       /* if((rx_byte == '\n' || rx_byte == '\r') && line_index > 0)
+        if((rx_byte == '\n' || rx_byte == '\r') && line_index > 0)
         {
              line[line_index] = '\0';
             line_ready = 1;
@@ -230,7 +272,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
              line[line_index] = rx_byte;
             line_index++;
         }
-            */
+            
         
         
         
@@ -246,6 +288,35 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     }
     }
     
+}        */
+
+void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
+{
+    if (huart->Instance == USART1)
+    {
+        
+        if (huart->RxEventType == HAL_UART_RXEVENT_HT) return;
+   
+        if (Size == 0U)
+        {
+            /* 没有数据，直接重新启动 */
+            HAL_UARTEx_ReceiveToIdle_DMA(&huart1, dma_buf, sizeof(dma_buf));
+            return;
+        }
+
+        frame_len = Size;
+        frame_ready = 1;
+        rx_count += Size;
+
+        /* 把本帧拷进环形缓冲，主循环慢慢处理 */
+        for (uint16_t i = 0; i < Size; i++)
+        {
+            (void)rb_put(&uart_rb, dma_buf[i]);
+        }
+
+        /* Normal 模式，一帧结束后必须重启 */
+        HAL_UARTEx_ReceiveToIdle_DMA(&huart1, dma_buf, sizeof(dma_buf));
+    }
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
@@ -258,11 +329,56 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
           __HAL_UART_CLEAR_OREFLAG(huart);
          if(huart->RxState == HAL_UART_STATE_READY)
-             HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
+             HAL_UARTEx_ReceiveToIdle_DMA(&huart1, dma_buf, sizeof(dma_buf));
          
          
      }
 }
+
+
+
+void protocol_on_frame(const uint8_t *frame, uint8_t len)
+{
+    uint8_t cmd = frame[1];
+    uint8_t seq = frame[2];
+    uint8_t data_len = (uint8_t)(len - 2U);
+
+    app_frames++;
+    
+     if (!seq_started)
+        {
+            seq_started = 1;
+            expected_seq = seq;
+        }
+    else if (seq != expected_seq)
+        {
+            seq_errors++;
+        }
+
+expected_seq = (uint8_t)(seq + 1U);
+    
+    last_cmd = cmd;
+    last_seq = seq;
+    last_len = len;
+
+    switch (cmd)
+    {
+    case 0x01:
+        /* LED 控制：data_len >= 1 时 frame[3] 是数据 */
+        break;
+
+    case 0x02:
+        /* 查询状态 */
+        break;
+
+    default:
+        /* 未知命令 */
+        break;
+    }
+
+    (void)data_len;
+}
+
 
 
 /* USER CODE END 4 */
