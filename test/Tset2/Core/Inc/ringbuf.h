@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define RB_SIZE 256U
+#define RB_SIZE 512U
 #define RB_MASK (RB_SIZE - 1U)
 
 typedef struct
@@ -19,8 +19,8 @@ typedef struct
 void rb_init(rb_t *rb);
 int rb_put(rb_t *rb, uint8_t byte);
 int rb_get(rb_t *rb, uint8_t *byte);
-uint16_t rb_used(const rb_t *rb);          /* µ±Ç°´æÁË¶àÉÙ */
-uint16_t rb_free(const rb_t *rb);          /* »¹ÄÜ´æ¶àÉÙ */
+uint16_t rb_used(const rb_t *rb);          /* ï¿½ï¿½Ç°ï¿½ï¿½ï¿½Ë¶ï¿½ï¿½ï¿½ */
+uint16_t rb_free(const rb_t *rb);          /* ï¿½ï¿½ï¿½Ü´ï¿½ï¿½ï¿½ï¿½ */
 int      rb_is_empty(const rb_t *rb);
 int      rb_is_full(const rb_t *rb);
 

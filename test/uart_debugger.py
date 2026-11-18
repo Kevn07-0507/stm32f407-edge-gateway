@@ -19,8 +19,11 @@
     # 发文本 "55"（实际是两个字节 0x35 0x35，用来对比）
     py -3 uart_debugger.py --port COM5 --pattern text --text "55" --count 2
 
-    # 发送时同时接收并打印板子的回复
+    # 发送后持续接收，直到 Ctrl+C
     py -3 uart_debugger.py --port COM5 --count 10240 --pattern inc --save rx.bin
+
+    # 只接收，不发送，持续运行直到 Ctrl+C
+    py -3 uart_debugger.py --port COM5 --listen
 
     # 校验位测试（板子必须配置相同的校验）
     py -3 uart_debugger.py --port COM5 --parity E --count 16
@@ -38,6 +41,8 @@
     --pattern file    文件内容（--file path）
 
 注意：
+    默认发送完成后会一直接收，按 Ctrl+C 退出。
+    如需 N 秒后自动退出，加 --wait N（或 --exit-after N）。
     串口的“文本 55”和“十六进制 0x55”不是一回事：
     文本 "55" -> 0x35 0x35
     十六进制 55 -> 0x55
@@ -122,6 +127,14 @@ class SerialReader(threading.Thread):
         while "\n" in self._line_buf:
             line, self._line_buf = self._line_buf.split("\n", 1)
             print("[RX] " + line.rstrip("\r"))
+
+    def flush_partial(self):
+        """退出前把没有换行的最后一行打印出来。"""
+        if self.quiet or self.show_hex:
+            return
+        if self._line_buf:
+            print("[RX] " + self._line_buf.rstrip("\r"))
+            self._line_buf = ""
 
     def run(self):
         f = None
@@ -302,12 +315,14 @@ def parse_args():
 
     p.add_argument("--save", help="把接收到的数据保存到文件")
     p.add_argument("--no-reader", action="store_true", help="不启动接收线程")
+    p.add_argument("--listen", "--no-send", action="store_true",
+                   help="只接收，不发送；持续运行直到 Ctrl+C")
     p.add_argument("--quiet", action="store_true", help="不打印接收内容")
     p.add_argument("--hex", action="store_true", help="接收内容用 HEX 显示")
     p.add_argument("--progress", type=float, default=0.5,
                    help="发送进度打印间隔（秒），0 表示不打印")
-    p.add_argument("--wait", type=float, default=1.0,
-                   help="发送结束后继续接收的秒数，默认 1.0")
+    p.add_argument("--wait", "--exit-after", dest="wait", type=float, default=0.0,
+                   help="发送后继续接收 N 秒再退出；0=一直运行（默认），Ctrl+C 退出")
 
     return p.parse_args()
 
@@ -330,21 +345,31 @@ def main():
         if not args.port:
             return 1
 
-    try:
-        payload = build_payload(args)
-    except Exception as e:
-        print(f"[参数错误] {e}")
+    if args.listen and args.no_reader:
+        print("[参数错误] --listen 需要接收线程，不能和 --no-reader 一起使用")
         return 1
 
-    total = len(payload) * args.repeat
+    if args.listen:
+        payload = b""
+        total = 0
+    else:
+        try:
+            payload = build_payload(args)
+        except Exception as e:
+            print(f"[参数错误] {e}")
+            return 1
+        total = len(payload) * args.repeat
+
+    mode_desc = "只接收（不发送）" if args.listen else args.pattern
+    send_desc = "0（只接收）" if args.listen else f"{total} 字节 × {args.repeat} 次"
 
     print("=" * 60)
     print(f"串口      : {args.port}")
     print(f"波特率    : {args.baud}")
     print(f"格式      : {args.bytesize} 数据位, 校验 {args.parity}, "
           f"{args.stopbits} 停止位")
-    print(f"发送内容  : {args.pattern}")
-    print(f"发送总数  : {total} 字节 × {args.repeat} 次")
+    print(f"发送内容  : {mode_desc}")
+    print(f"发送总数  : {send_desc}")
     print(f"chunk     : {args.chunk} 字节, interval={args.interval}s")
     print("=" * 60)
 
@@ -379,18 +404,26 @@ def main():
         reader.start()
 
     try:
-        send_payload(ser, payload, args, stats)
+        if not args.listen:
+            send_payload(ser, payload, args, stats)
+            print("发送完成。")
 
-        if not args.no_reader and args.wait > 0:
-            print(f"等待接收 {args.wait:.1f}s ...")
-            time.sleep(args.wait)
+        if not args.no_reader:
+            if args.wait > 0:
+                print(f"继续接收 {args.wait:.1f}s 后自动退出 ...")
+                time.sleep(args.wait)
+            else:
+                print("持续接收中，按 Ctrl+C 退出 ...")
+                while True:
+                    time.sleep(0.2)
     except KeyboardInterrupt:
-        print("\n用户中断")
+        print("\n用户中断，关闭串口 ...")
     finally:
         stop_event.set()
         try:
             if reader:
                 reader.join(timeout=1.0)
+                reader.flush_partial()
         except Exception:
             pass
         try:

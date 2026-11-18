@@ -19,6 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "dma.h"
+#include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
@@ -62,7 +63,7 @@ volatile uint32_t err_code = 0;
 rb_t uart_rb;
 uint32_t total_drained = 0;
 uint32_t last_print = 0;
-uint8_t dma_buf[256];          /* DMA Ö±½ÓÐ´Èë£¬±ØÐëÆÕÍ¨ SRAM */
+uint8_t dma_buf[256];          /* DMA Ö±ï¿½ï¿½Ð´ï¿½ë£¬ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Í¨ SRAM */
 volatile uint16_t frame_len = 0;
 volatile uint8_t frame_ready = 0;
 
@@ -76,6 +77,8 @@ volatile uint32_t seq_errors = 0;
 uint8_t seq_started = 0;
 uint8_t expected_seq = 0;
 
+
+volatile uint32_t pwm_freq = 0;
 
 /* USER CODE END PV */
 
@@ -98,8 +101,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-    uint8_t ch = 'F';
-    uint8_t tx = 0x55;
 
   /* USER CODE END 1 */
 
@@ -123,29 +124,30 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_USART1_UART_Init();
+  MX_TIM6_Init();
+  MX_TIM1_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
   rb_init(&uart_rb);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
   
    protocol_init();
    
    seq_errors = 0;
     seq_started = 0;
     expected_seq = 0;
+    
+    HAL_TIM_Base_Start_IT(&htim6);
+    
+    HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_1);
   
   
   
   //HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
   HAL_UARTEx_ReceiveToIdle_DMA(&huart1 , dma_buf , sizeof((dma_buf)));
-  
-   uint8_t t1[] = {0x04, 0x01, 0x00, 0x11, 0x22};
-    uint8_t t2[] = {0x03, 0x01, 0x00, 0x11};
-    uint8_t t3[] = {0x06, 0x02, 0x01, 0x11, 0x22, 0x33, 0x44};
 
-   /* printf("crc1=%04X\r\n", crc16_ccitt_false(t1, sizeof(t1)));
-    printf("crc2=%04X\r\n", crc16_ccitt_false(t2, sizeof(t2)));
-    printf("crc3=%04X\r\n", crc16_ccitt_false(t3, sizeof(t3)));    */
-  
-  
+    static uint32_t last_Print = 0;
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -156,6 +158,16 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
       
+      if(HAL_GetTick() - last_Print >= 1000U)
+      {
+           printf("pwm_freq=%u Hz\r\n", (unsigned)pwm_freq);
+          last_Print = HAL_GetTick();
+      }
+
+      __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 500);
+         
+
+     
               uint8_t b;
         uint32_t drained = 0;
       //HAL_Delay(50);
@@ -299,7 +311,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
    
         if (Size == 0U)
         {
-            /* Ã»ÓÐÊý¾Ý£¬Ö±½ÓÖØÐÂÆô¶¯ */
+            /* Ã»ï¿½ï¿½ï¿½ï¿½ï¿½Ý£ï¿½Ö±ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ */
             HAL_UARTEx_ReceiveToIdle_DMA(&huart1, dma_buf, sizeof(dma_buf));
             return;
         }
@@ -308,13 +320,13 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
         frame_ready = 1;
         rx_count += Size;
 
-        /* °Ñ±¾Ö¡¿½½ø»·ÐÎ»º³å£¬Ö÷Ñ­»·ÂýÂý´¦Àí */
+        /* ï¿½Ñ±ï¿½Ö¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Î»ï¿½ï¿½å£¬ï¿½ï¿½Ñ­ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ */
         for (uint16_t i = 0; i < Size; i++)
         {
             (void)rb_put(&uart_rb, dma_buf[i]);
         }
 
-        /* Normal Ä£Ê½£¬Ò»Ö¡½áÊøºó±ØÐëÖØÆô */
+        /* Normal Ä£Ê½ï¿½ï¿½Ò»Ö¡ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ */
         HAL_UARTEx_ReceiveToIdle_DMA(&huart1, dma_buf, sizeof(dma_buf));
     }
 }
@@ -364,19 +376,56 @@ expected_seq = (uint8_t)(seq + 1U);
     switch (cmd)
     {
     case 0x01:
-        /* LED ¿ØÖÆ£ºdata_len >= 1 Ê± frame[3] ÊÇÊý¾Ý */
+        /* LED ï¿½ï¿½ï¿½Æ£ï¿½data_len >= 1 Ê± frame[3] ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ */
         break;
 
     case 0x02:
-        /* ²éÑ¯×´Ì¬ */
+        /* ï¿½ï¿½Ñ¯×´Ì¬ */
         break;
 
     default:
-        /* Î´ÖªÃüÁî */
+        /* Î´Öªï¿½ï¿½ï¿½ï¿½ */
         break;
     }
 
     (void)data_len;
+}
+
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM6)
+    {
+        HAL_GPIO_TogglePin(Led_R_GPIO_Port, Led_R_Pin);
+    }
+}
+
+
+void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
+{
+    static uint32_t last_capture = 0;
+    static uint8_t first_capture = 1;
+
+    if (htim->Instance == TIM2 && htim->Channel == HAL_TIM_ACTIVE_CHANNEL_1)
+    {
+        uint32_t now = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
+
+        if (first_capture)
+        {
+            first_capture = 0;
+            last_capture = now;
+        }
+        else
+        {
+            uint32_t delta = now - last_capture;
+            last_capture = now;
+
+            if (delta > 0U)
+            {
+                pwm_freq = 1000000U / delta;  /* è®¡æ•°å™¨ 1MHz */
+            }
+        }
+    }
 }
 
 
