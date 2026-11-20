@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "adc.h"
 #include "dma.h"
 #include "tim.h"
 #include "usart.h"
@@ -76,15 +77,24 @@ volatile uint8_t  last_len = 0;
 volatile uint32_t seq_errors = 0;
 uint8_t seq_started = 0;
 uint8_t expected_seq = 0;
+static uint32_t last_adc = 0;
 
 
 volatile uint32_t pwm_freq = 0;
+
+static uint16_t adc_buf[2];            /* [0]=CH8 电位器, [1]=CH16 温度 */
+static volatile uint8_t adc_done = 0;
+static volatile uint8_t adc_busy = 0;
+
+static uint32_t t_adc = 0;
+
 
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
+static uint32_t adc_read_avg(uint8_t n);
 
 /* USER CODE END PFP */
 
@@ -127,6 +137,7 @@ int main(void)
   MX_TIM6_Init();
   MX_TIM1_Init();
   MX_TIM2_Init();
+  MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
   rb_init(&uart_rb);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
@@ -140,7 +151,8 @@ int main(void)
     HAL_TIM_Base_Start_IT(&htim6);
     
     HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_1);
-  
+    
+          
   
   
   //HAL_UART_Receive_IT(&huart1, (uint8_t *)&rx_byte, 1);
@@ -157,6 +169,41 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+      
+      
+      if ((HAL_GetTick() - t_adc >= 10U) && (adc_busy == 0U))
+        {
+            t_adc = HAL_GetTick();
+            adc_busy = 1U;
+            HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, 2U);
+        }
+
+        if (adc_done)
+        {
+            adc_done = 0;
+
+            uint32_t raw_pot  = adc_buf[0];
+            uint32_t raw_temp = adc_buf[1];
+
+            uint32_t mv_pot  = (raw_pot  * 3300U + 2047U) / 4095U;
+            uint32_t mv_temp = (raw_temp * 3300U + 2047U) / 4095U;
+
+            int32_t t10 = ((int32_t)mv_temp - 760) * 4 + 250;   /* 0.1°C */
+
+            printf("%u %ld\r\n", (unsigned)mv_pot, (long)t10);
+        }
+      
+      
+      /*if (HAL_GetTick() - last_adc >= 500U)
+        {
+            last_adc = HAL_GetTick();
+
+            uint32_t raw = adc_read_avg(16);
+            uint32_t mv  = (raw * 3300U + 2047U) / 4095U;
+
+            printf("adc=%4u mv=%4u\r\n", (unsigned)raw, (unsigned)mv);
+        }  */
+      
       
       if(HAL_GetTick() - last_Print >= 1000U)
       {
@@ -183,7 +230,7 @@ int main(void)
         if (HAL_GetTick() - last_print >= 4000U)
         {
              last_print = HAL_GetTick();
-       printf("rx=%u drained=%u used=%u drop=%u frame=%u good=%u app=%u crc=%u len=%u cmd=%u seq=%u err=%u code=%u seqerr=%u \r\n",
+      /* printf("rx=%u drained=%u used=%u drop=%u frame=%u good=%u app=%u crc=%u len=%u cmd=%u seq=%u err=%u code=%u seqerr=%u \r\n",
        (unsigned)rx_count,
        (unsigned)total_drained,
        (unsigned)rb_used(&uart_rb),
@@ -197,7 +244,7 @@ int main(void)
        (unsigned)last_seq,
        (unsigned)err_count,
        (unsigned)err_code,
-       (unsigned)seq_errors);
+       (unsigned)seq_errors);   */
         }
       
      /* if(line_ready)
@@ -428,6 +475,31 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
     }
 }
 
+static uint32_t adc_read_avg(uint8_t n)
+{
+    uint32_t sum = 0;
+
+    for (uint8_t i = 0; i < n; i++)
+    {
+        HAL_ADC_Start(&hadc1);
+        if (HAL_ADC_PollForConversion(&hadc1, 10U) == HAL_OK)
+        {
+            sum += HAL_ADC_GetValue(&hadc1);
+        }
+        HAL_ADC_Stop(&hadc1);
+    }
+
+    return sum / n;
+}
+
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
+{
+    if (hadc->Instance == ADC1)
+    {
+        adc_done = 1;
+        adc_busy = 0;
+    }
+}
 
 
 /* USER CODE END 4 */
