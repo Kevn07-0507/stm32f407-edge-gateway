@@ -20,6 +20,7 @@
 #include "main.h"
 #include "adc.h"
 #include "dma.h"
+#include "i2c.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -30,6 +31,8 @@
 #include "ringbuf.h"
 #include "crc16.h"
 #include "protocol.h"
+#include "string.h"
+#include "at24c02.h"
 
 
 /* USER CODE END Includes */
@@ -87,6 +90,12 @@ static volatile uint8_t adc_done = 0;
 static volatile uint8_t adc_busy = 0;
 
 static uint32_t t_adc = 0;
+uint8_t w = 0x5A, r = 0;
+
+uint8_t pw[10] = {0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x20};
+uint8_t pr[10] = {0};
+
+uint8_t big[16], back[16];
 
 
 /* USER CODE END PV */
@@ -95,6 +104,8 @@ static uint32_t t_adc = 0;
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
 static uint32_t adc_read_avg(uint8_t n);
+static int ee_write(uint8_t addr, const uint8_t *data, uint16_t len);
+static void ee_demo(void);
 
 /* USER CODE END PFP */
 
@@ -138,6 +149,7 @@ int main(void)
   MX_TIM1_Init();
   MX_TIM2_Init();
   MX_ADC1_Init();
+  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
   rb_init(&uart_rb);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
@@ -159,6 +171,37 @@ int main(void)
   HAL_UARTEx_ReceiveToIdle_DMA(&huart1 , dma_buf , sizeof((dma_buf)));
 
     static uint32_t last_Print = 0;
+    
+    HAL_I2C_Mem_Write(&hi2c1, 0xA0, 0x10, I2C_MEMADD_SIZE_8BIT, &w, 1, 100);
+    HAL_Delay(5);
+    HAL_I2C_Mem_Read (&hi2c1, 0xA0, 0x10, I2C_MEMADD_SIZE_8BIT, &r, 1, 100);
+
+    printf("w=0x%02X r=0x%02X\r\n", w, r);
+    
+    HAL_I2C_Mem_Write(&hi2c1, 0xA0, 0x20, I2C_MEMADD_SIZE_8BIT, pw, 10, 100);
+    HAL_Delay(5);
+    HAL_I2C_Mem_Read (&hi2c1, 0xA0, 0x20, I2C_MEMADD_SIZE_8BIT, pr, 10, 100);
+
+    for (int i = 0; i < 10; i++)
+        printf("%02X ", pr[i]);
+    printf("\r\n");
+    
+    for (int i = 0; i < 16; i++) big[i] = (uint8_t)(0xA0 + i);
+    ee_write(0x00, big, 16);          /* 0x00~0x0F */
+    HAL_I2C_Mem_Read(&hi2c1, 0xA0, 0x00, I2C_MEMADD_SIZE_8BIT, back, 16, 100);
+    printf("16B: %s\r\n", memcmp(big, back, 16) == 0 ? "OK" : "FAIL");
+
+    ee_write(0x05, big, 10);          /* 非对齐，3+7 */
+    memset(back, 0, sizeof(back));
+    HAL_I2C_Mem_Read(&hi2c1, 0xA0, 0x05, I2C_MEMADD_SIZE_8BIT, back, 10, 100);
+    printf("unaligned: %s\r\n", memcmp(big, back, 10) == 0 ? "OK" : "FAIL");
+    
+    
+    HAL_StatusTypeDef ee_st = at24c02_init(&hi2c1);
+        printf("at24c02 init=%d\r\n", (int)ee_st);
+        ee_demo();
+        
+        
 
   /* USER CODE END 2 */
 
@@ -171,7 +214,15 @@ int main(void)
     /* USER CODE BEGIN 3 */
       
       
-      if ((HAL_GetTick() - t_adc >= 10U) && (adc_busy == 0U))
+     /* for (uint8_t a = 0; a < 128; a++)
+        {
+            if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(a << 1), 2, 20) == HAL_OK)
+                printf("found 0x%02X\r\n", a);
+        }*/
+              
+      
+      
+      /*if ((HAL_GetTick() - t_adc >= 10U) && (adc_busy == 0U))
         {
             t_adc = HAL_GetTick();
             adc_busy = 1U;
@@ -188,10 +239,10 @@ int main(void)
             uint32_t mv_pot  = (raw_pot  * 3300U + 2047U) / 4095U;
             uint32_t mv_temp = (raw_temp * 3300U + 2047U) / 4095U;
 
-            int32_t t10 = ((int32_t)mv_temp - 760) * 4 + 250;   /* 0.1°C */
+            int32_t t10 = ((int32_t)mv_temp - 760) * 4 + 250;   
 
             printf("%u %ld\r\n", (unsigned)mv_pot, (long)t10);
-        }
+        } */
       
       
       /*if (HAL_GetTick() - last_adc >= 500U)
@@ -205,7 +256,7 @@ int main(void)
         }  */
       
       
-      if(HAL_GetTick() - last_Print >= 1000U)
+     /* if(HAL_GetTick() - last_Print >= 1000U)
       {
            printf("pwm_freq=%u Hz\r\n", (unsigned)pwm_freq);
           last_Print = HAL_GetTick();
@@ -225,7 +276,7 @@ int main(void)
             total_drained ++;
             protocol_feed(b);
             
-        }
+        }       */
 
         if (HAL_GetTick() - last_print >= 4000U)
         {
@@ -500,6 +551,117 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
         adc_busy = 0;
     }
 }
+
+static int ee_write(uint8_t addr, const uint8_t *data, uint16_t len)
+{
+    while (len)
+    {
+        uint16_t room  = 8U - (addr & 0x07U);   /* 当前页还能写几个 */
+        uint16_t chunk = (len < room) ? len : room;
+
+        if (HAL_I2C_Mem_Write(&hi2c1, 0xA0, addr,
+                              I2C_MEMADD_SIZE_8BIT,
+                              (uint8_t *)data, chunk, 100) != HAL_OK)
+            return -1;
+
+        HAL_Delay(5);                            /* 等内部写周期 */
+
+        addr += chunk;
+        data += chunk;
+        len  -= chunk;
+    }
+    return 0;
+}
+
+static void ee_demo(void)
+{
+    uint8_t w = 0x5A;
+    uint8_t r = 0;
+    uint8_t pw8[8] = {0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18};
+    uint8_t pr8[8] = {0};
+    uint8_t bad[10] = {0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A};
+    uint8_t chk[10] = {0};
+    uint8_t big[16];
+    uint8_t back[16];
+    uint8_t magic[4] = {0xAA,0x55,0x01,0x02};
+    uint8_t mrd[4] = {0};
+    HAL_StatusTypeDef st;
+    uint32_t t0;
+    uint32_t dt;
+    int i;
+
+    /* 1. 单字节 */
+    st = at24c02_write_byte(0x10, w);
+    if (st == HAL_OK)
+    {
+        st = at24c02_read_byte(0x10, &r);
+    }
+    printf("1B: w=%02X r=%02X %s\r\n", w, r,
+           ((st == HAL_OK) && (w == r)) ? "OK" : "FAIL");
+
+    /* 2. 页对齐 8 字节 */
+    t0 = HAL_GetTick();
+    st = at24c02_write(0x20, pw8, 8U);
+    dt = HAL_GetTick() - t0;
+    if (st == HAL_OK)
+    {
+        st = at24c02_read(0x20, pr8, 8U);
+    }
+    printf("PAGE: %s %ums\r\n",
+           ((st == HAL_OK) && (memcmp(pw8, pr8, 8U) == 0)) ? "OK" : "FAIL",
+           (unsigned)dt);
+
+    /* 3. 故意跨页：直接调 HAL，看回卷 */
+    HAL_I2C_Mem_Write(&hi2c1, AT24C02_ADDR, 0x00, I2C_MEMADD_SIZE_8BIT,
+                      bad, 10U, AT24C02_TIMEOUT);
+    at24c02_wait_ready(AT24C02_WRITE_TIMEOUT);
+    at24c02_read(0x00, chk, 10U);
+
+    printf("WRAP: ");
+    for (i = 0; i < 10; i++)
+    {
+        printf("%02X ", chk[i]);
+    }
+    printf("\r\n");
+
+    /* 4. 模块拆分写：16 字节 */
+    for (i = 0; i < 16; i++)
+    {
+        big[i] = (uint8_t)(0xA0 + i);
+    }
+
+    st = at24c02_write(0x00, big, 16U);
+    if (st == HAL_OK)
+    {
+        st = at24c02_read(0x00, back, 16U);
+    }
+    printf("16B: %s\r\n",
+           ((st == HAL_OK) && (memcmp(big, back, 16U) == 0)) ? "OK" : "FAIL");
+
+    /* 5. 非对齐 10 字节（3 + 7） */
+    st = at24c02_write(0x05, big, 10U);
+    memset(back, 0, sizeof(back));
+    if (st == HAL_OK)
+    {
+        st = at24c02_read(0x05, back, 10U);
+    }
+    printf("UNALIGN: %s\r\n",
+           ((st == HAL_OK) && (memcmp(big, back, 10U) == 0)) ? "OK" : "FAIL");
+
+    /* 6. 掉电保持 */
+    at24c02_read(0x40, mrd, 4U);
+    if (memcmp(mrd, magic, 4U) != 0)
+    {
+        at24c02_write(0x40, magic, 4U);
+        printf("MAGIC: WRITTEN\r\n");
+    }
+    else
+    {
+        printf("MAGIC: PERSISTED %02X %02X %02X %02X\r\n",
+               mrd[0], mrd[1], mrd[2], mrd[3]);
+    }
+}
+
 
 
 /* USER CODE END 4 */
