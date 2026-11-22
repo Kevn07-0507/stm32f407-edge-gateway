@@ -106,6 +106,13 @@ void SystemClock_Config(void);
 static uint32_t adc_read_avg(uint8_t n);
 static int ee_write(uint8_t addr, const uint8_t *data, uint16_t len);
 static void ee_demo(void);
+static void i2c_recover_demo(void);
+static void i2c_inject_demo(void);
+static void ee_stress_demo(void);
+static void ee_error_demo(void);
+
+
+
 
 /* USER CODE END PFP */
 
@@ -200,6 +207,19 @@ int main(void)
     HAL_StatusTypeDef ee_st = at24c02_init(&hi2c1);
         printf("at24c02 init=%d\r\n", (int)ee_st);
         ee_demo();
+        
+        HAL_Delay(1000);
+        i2c_recover_demo();
+        
+        HAL_Delay(1000);
+        i2c_inject_demo();
+        
+        HAL_Delay(1000);
+        ee_stress_demo();
+        
+        HAL_Delay(1000);
+        ee_error_demo();
+        
         
         
 
@@ -659,6 +679,173 @@ static void ee_demo(void)
     {
         printf("MAGIC: PERSISTED %02X %02X %02X %02X\r\n",
                mrd[0], mrd[1], mrd[2], mrd[3]);
+    }
+}
+
+static void i2c_recover_demo(void)
+{
+    HAL_StatusTypeDef st;
+    uint8_t v = 0;
+
+    printf("before ready=%d\r\n", (int)at24c02_wait_ready(50U));
+
+    st = i2c1_bus_recover();
+    printf("recover=%d\r\n", (int)st);
+
+    printf("after  ready=%d\r\n", (int)at24c02_wait_ready(50U));
+
+    if (at24c02_read_byte(0x10, &v) == HAL_OK)
+    {
+        printf("read 0x10=%02X\r\n", v);
+    }
+    else
+    {
+        printf("read 0x10=FAIL\r\n");
+    }
+}
+
+static void i2c_inject_demo(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+    HAL_StatusTypeDef st1;
+    HAL_StatusTypeDef st2;
+    uint8_t v = 0;
+    
+    /* 先关 I2C，手动把 SCL 拉低 */
+    HAL_I2C_DeInit(&hi2c1);
+
+    gpio.Pin   = GPIO_PIN_8;
+    gpio.Mode  = GPIO_MODE_OUTPUT_OD;
+    gpio.Pull  = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &gpio);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);
+    HAL_Delay(1);
+
+    /* 现在拉低 SDA 不会产生 START */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_RESET);
+    HAL_Delay(1);
+        
+    
+
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+
+    gpio.Pin   = GPIO_PIN_0;
+    gpio.Mode  = GPIO_MODE_OUTPUT_OD;
+    gpio.Pull  = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &gpio);
+
+    /* 先释放，避免接管瞬间把总线拉低 */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_SET);
+    HAL_Delay(1);
+
+    /* 模拟从机拉死 SDA */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_RESET);
+    HAL_Delay(1);
+    printf("inject: hold SDA low\r\n");
+
+    /* 第一次恢复：应该失败 */
+    st1 = i2c1_bus_recover();
+    printf("recover(hold)=%d\r\n", (int)st1);
+
+    /* 释放注入脚 */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_SET);
+    HAL_Delay(1);
+    printf("inject: release SDA\r\n");
+
+    /* 第二次恢复：应该成功 */
+    st2 = i2c1_bus_recover();
+    printf("recover(free)=%d\r\n", (int)st2);
+
+    printf("ready=%d\r\n", (int)at24c02_wait_ready(50U));
+
+    if (at24c02_read_byte(0x10, &v) == HAL_OK)
+    {
+        printf("read 0x10=%02X\r\n", v);
+    }
+    else
+    {
+        printf("read 0x10=FAIL\r\n");
+    }
+
+    /* 收尾：PC0 改输入，避免继续影响总线 */
+    gpio.Mode = GPIO_MODE_INPUT;
+    HAL_GPIO_Init(GPIOC, &gpio);
+}
+
+static void ee_stress_demo(void)
+{
+    uint32_t ok = 0;
+    uint32_t fail = 0;
+    uint32_t tmin = 0xFFFFFFFFU;
+    uint32_t tmax = 0;
+    uint32_t tsum = 0;
+    uint16_t i;
+
+    for (i = 0; i < 100U; i++)
+    {
+        uint8_t addr = (uint8_t)(0x80U + i);
+        uint8_t val  = (uint8_t)(i * 3U);
+        uint8_t rd   = 0;
+        uint32_t t0;
+        uint32_t dt;
+        HAL_StatusTypeDef st;
+
+        t0 = HAL_GetTick();
+        st = at24c02_write_byte(addr, val);
+        dt = HAL_GetTick() - t0;
+
+        if ((st == HAL_OK) &&
+            (at24c02_read_byte(addr, &rd) == HAL_OK) &&
+            (rd == val))
+        {
+            ok++;
+        }
+        else
+        {
+            fail++;
+        }
+
+        if (dt < tmin) tmin = dt;
+        if (dt > tmax) tmax = dt;
+        tsum += dt;
+    }
+
+    printf("STRESS ok=%u fail=%u min=%ums max=%ums avg=%ums\r\n",
+           (unsigned)ok, (unsigned)fail,
+           (unsigned)tmin, (unsigned)tmax,
+           (unsigned)(tsum / 100U));
+}
+
+static void ee_error_demo(void)
+{
+    uint8_t v = 0;
+    HAL_StatusTypeDef st;
+    uint32_t err;
+    HAL_I2C_StateTypeDef state;
+
+    /* 0x50 对 HAL 来说是 7 位地址 0x28，总线上没有这个器件 */
+    st = HAL_I2C_Mem_Read(&hi2c1, 0x50U, 0x00U,
+                          I2C_MEMADD_SIZE_8BIT,
+                          &v, 1U, 20U);
+
+    err   = HAL_I2C_GetError(&hi2c1);
+    state = HAL_I2C_GetState(&hi2c1);
+
+    printf("badaddr st=%d err=0x%lX state=%d\r\n",
+           (int)st, (unsigned long)err, (int)state);
+
+    /* 一次 NACK 后，总线应该还能正常用 */
+    printf("ready_after=%d\r\n", (int)at24c02_wait_ready(50U));
+
+    if (at24c02_read_byte(0x10, &v) == HAL_OK)
+    {
+        printf("read 0x10=%02X\r\n", v);
+    }
+    else
+    {
+        printf("read 0x10=FAIL\r\n");
     }
 }
 

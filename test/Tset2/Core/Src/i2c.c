@@ -113,5 +113,69 @@ void HAL_I2C_MspDeInit(I2C_HandleTypeDef* i2cHandle)
 
 /* USER CODE BEGIN 1 */
 
+static void i2c_recover_delay_us(uint32_t us)
+{
+    uint32_t start;
+    uint32_t ticks;
+
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
+    start = DWT->CYCCNT;
+    ticks = us * (SystemCoreClock / 1000000U);
+
+    while ((DWT->CYCCNT - start) < ticks)
+    {
+    }
+}
+
+HAL_StatusTypeDef i2c1_bus_recover(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+    uint32_t i;
+
+    HAL_I2C_DeInit(&hi2c1);
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    gpio.Pin   = GPIO_PIN_8 | GPIO_PIN_9;
+    gpio.Mode  = GPIO_MODE_OUTPUT_OD;
+    gpio.Pull  = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    HAL_GPIO_Init(GPIOB, &gpio);
+
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
+    i2c_recover_delay_us(5U);
+
+    for (i = 0U; i < 9U; i++)
+    {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);
+        i2c_recover_delay_us(5U);
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
+        i2c_recover_delay_us(5U);
+    }
+    
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);
+    i2c_recover_delay_us(5U);
+
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
+    i2c_recover_delay_us(5U);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
+    i2c_recover_delay_us(5U);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    i2c_recover_delay_us(5U);
+
+    MX_I2C1_Init();
+
+    if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9) == GPIO_PIN_RESET)
+    {
+        return HAL_ERROR;
+    }
+
+    return HAL_OK;
+}
+
+
 /* USER CODE END 1 */
 

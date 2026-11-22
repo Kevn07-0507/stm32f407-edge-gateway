@@ -42,6 +42,9 @@ void MX_I2C1_Init(void);
 
 /* USER CODE BEGIN Prototypes */
 
+HAL_StatusTypeDef i2c1_bus_recover(void);
+
+
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus
