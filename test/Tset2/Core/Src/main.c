@@ -21,6 +21,7 @@
 #include "adc.h"
 #include "dma.h"
 #include "i2c.h"
+#include "spi.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -33,6 +34,7 @@
 #include "protocol.h"
 #include "string.h"
 #include "at24c02.h"
+#include "w25q128.h"
 
 
 /* USER CODE END Includes */
@@ -110,6 +112,8 @@ static void i2c_recover_demo(void);
 static void i2c_inject_demo(void);
 static void ee_stress_demo(void);
 static void ee_error_demo(void);
+static void flash_demo(void);
+static void flash_rw_demo(void);
 
 
 
@@ -157,11 +161,13 @@ int main(void)
   MX_TIM2_Init();
   MX_ADC1_Init();
   MX_I2C1_Init();
+  MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
   rb_init(&uart_rb);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
   
    protocol_init();
+   w25q128_init(&hspi1);
    
    seq_errors = 0;
     seq_started = 0;
@@ -219,6 +225,12 @@ int main(void)
         
         HAL_Delay(1000);
         ee_error_demo();
+        
+        HAL_Delay(1000);
+        flash_demo();
+        
+        HAL_Delay(1000);
+        flash_rw_demo();
         
         
         
@@ -848,6 +860,103 @@ static void ee_error_demo(void)
         printf("read 0x10=FAIL\r\n");
     }
 }
+
+static void flash_demo(void)
+{
+    uint8_t id[3] = {0};
+    HAL_StatusTypeDef st;
+
+    st = w25q128_set_mode(SPI_POLARITY_HIGH, SPI_PHASE_2EDGE);
+    if (st == HAL_OK)
+    {
+        st = w25q128_read_id(id);
+    }
+    printf("mode3: st=%d id=%02X %02X %02X\r\n",
+           (int)st, id[0], id[1], id[2]);
+
+    st = w25q128_set_mode(SPI_POLARITY_LOW, SPI_PHASE_1EDGE);
+    if (st == HAL_OK)
+    {
+        st = w25q128_read_id(id);
+    }
+    printf("mode0: st=%d id=%02X %02X %02X\r\n",
+           (int)st, id[0], id[1], id[2]);
+}
+
+static void flash_rw_demo(void)
+{
+    uint8_t before[16] = {0};
+    uint8_t after[16]  = {0};
+    uint8_t page[256];
+    uint8_t back[256];
+    uint8_t id[3] = {0};
+    HAL_StatusTypeDef st;
+    uint32_t t0;
+    uint32_t dt;
+    uint16_t i;
+    uint8_t old_v = 0;
+    uint8_t new_v = 0;
+    uint8_t and_data = 0x0F;
+
+    w25q128_set_mode(SPI_POLARITY_HIGH, SPI_PHASE_2EDGE);
+
+    st = w25q128_read_id(id);
+    printf("ID st=%d %02X %02X %02X\r\n", (int)st, id[0], id[1], id[2]);
+
+    st = w25q128_read(0x000000U, before, 16U);
+    printf("BEFORE st=%d: ", (int)st);
+    for (i = 0; i < 16U; i++) printf("%02X ", before[i]);
+    printf("\r\n");
+
+    t0 = HAL_GetTick();
+    st = w25q128_sector_erase(0x000000U);
+    dt = HAL_GetTick() - t0;
+    printf("ERASE st=%d %ums\r\n", (int)st, (unsigned)dt);
+
+    w25q128_read(0x000000U, after, 16U);
+    printf("AFTER ERASE: ");
+    for (i = 0; i < 16U; i++) printf("%02X ", after[i]);
+    printf("\r\n");
+
+    for (i = 0; i < 256U; i++) page[i] = (uint8_t)i;
+
+    t0 = HAL_GetTick();
+    st = w25q128_page_program(0x000000U, page, 256U);
+    dt = HAL_GetTick() - t0;
+    printf("PAGE0 st=%d %ums\r\n", (int)st, (unsigned)dt);
+
+    memset(back, 0, sizeof(back));
+    st = w25q128_read(0x000000U, back, 256U);
+    printf("PAGE0 verify=%s\r\n",
+           ((st == HAL_OK) && (memcmp(page, back, 256U) == 0)) ? "OK" : "FAIL");
+
+    for (i = 0; i < 256U; i++) page[i] = (uint8_t)(0xFFU - i);
+
+    t0 = HAL_GetTick();
+    st = w25q128_page_program(0x000100U, page, 256U);
+    dt = HAL_GetTick() - t0;
+    printf("PAGE1 st=%d %ums\r\n", (int)st, (unsigned)dt);
+
+    memset(back, 0, sizeof(back));
+    st = w25q128_read(0x000100U, back, 256U);
+    printf("PAGE1 verify=%s\r\n",
+           ((st == HAL_OK) && (memcmp(page, back, 256U) == 0)) ? "OK" : "FAIL");
+           
+           
+           
+           
+    w25q128_read(0x000010U, &old_v, 1U);
+
+    st = w25q128_page_program(0x000010U, &and_data, 1U);
+
+    w25q128_read(0x000010U, &new_v, 1U);
+
+    printf("AND: st=%d old=%02X write=%02X new=%02X expect=%02X\r\n",
+           (int)st, old_v, and_data, new_v,
+           (unsigned)(old_v & and_data));
+}
+
+
 
 
 
