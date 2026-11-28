@@ -35,6 +35,7 @@
 #include "string.h"
 #include "at24c02.h"
 #include "w25q128.h"
+#include "param.h"
 
 
 /* USER CODE END Includes */
@@ -46,6 +47,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
+#define PARAM_TEST_ENABLE 0
 
 /* USER CODE END PD */
 
@@ -114,6 +117,10 @@ static void ee_stress_demo(void);
 static void ee_error_demo(void);
 static void flash_demo(void);
 static void flash_rw_demo(void);
+static void param_demo(void);
+#if PARAM_TEST_ENABLE
+static void param_test_demo(void);
+#endif
 
 
 
@@ -231,6 +238,14 @@ int main(void)
         
         HAL_Delay(1000);
         flash_rw_demo();
+        
+        HAL_Delay(1000);
+        param_demo();
+        
+        HAL_Delay(1000);
+        #if PARAM_TEST_ENABLE
+        static void param_test_demo(void);
+        #endif
         
         
         
@@ -956,6 +971,152 @@ static void flash_rw_demo(void)
            (unsigned)(old_v & and_data));
 }
 
+static void param_demo(void)
+{
+    param_t p;
+    param_src_t src;
+    HAL_StatusTypeDef st;
+    const char *name;
+    uint16_t i;
+    uint16_t print_len;
+
+    st = param_load(&p, &src);
+
+    if (st == HAL_OK)
+    {
+        if (src == PARAM_SRC_A)
+        {
+            name = "A";
+        }
+        else if (src == PARAM_SRC_B)
+        {
+            name = "B";
+        }
+        else
+        {
+            name = "none";
+        }
+
+        printf("PARAM src=%s seq=%lu len=%u data=",
+               name,
+               (unsigned long)p.seq,
+               (unsigned)p.len);
+
+        print_len = p.len;
+        if (print_len > 8U)
+        {
+            print_len = 8U;
+        }
+
+        for (i = 0; i < print_len; i++)
+        {
+            printf("%02X ", p.data[i]);
+        }
+        printf("...\r\n");
+
+        return;
+    }
+
+    /* 没有任何有效参数：写默认值 */
+    printf("PARAM none, write default\r\n");
+
+    memset(&p, 0, sizeof(p));
+    p.len = 16U;
+
+    for (i = 0; i < p.len; i++)
+    {
+        p.data[i] = (uint8_t)(0xA0U + i);
+    }
+
+    st = param_save(&p);
+    printf("PARAM save st=%d\r\n", (int)st);
+}
+ #if PARAM_TEST_ENABLE
+static void param_test_demo(void)
+{
+    param_t p;
+    param_t p2;
+    param_t p3;
+    param_src_t src;
+    param_src_t src2;
+    param_src_t src3;
+    HAL_StatusTypeDef st;
+    uint32_t bad_addr;
+    uint8_t bad = 0x00U;
+    uint16_t i;
+
+    w25q128_set_mode(SPI_POLARITY_HIGH, SPI_PHASE_2EDGE);
+
+    st = param_load(&p, &src);
+    printf("TEST load st=%d src=%d seq=%lu data0=%02X\r\n",
+           (int)st, (int)src, (unsigned long)p.seq, p.data[0]);
+
+    if (st != HAL_OK)
+    {
+        printf("TEST no valid param, skip\r\n");
+        return;
+    }
+
+    /* 1. 保存一份新参数 */
+    p.len = 16U;
+    for (i = 0; i < p.len; i++)
+    {
+        p.data[i] = (uint8_t)(0xB0U + i);
+    }
+
+    st = param_save(&p);
+    printf("TEST save new st=%d\r\n", (int)st);
+    if (st != HAL_OK)
+    {
+        return;
+    }
+
+    /* 2. 重新加载，确认来源和 seq 变化 */
+    st = param_load(&p2, &src2);
+    printf("TEST after save st=%d src=%d seq=%lu data0=%02X\r\n",
+           (int)st, (int)src2, (unsigned long)p2.seq, p2.data[0]);
+
+    if (st != HAL_OK)
+    {
+        return;
+    }
+
+    /* 3. 破坏新槽的第一个数据字节 */
+    if (src2 == PARAM_SRC_A)
+    {
+        bad_addr = PARAM_SLOT_A_ADDR + 12U;
+    }
+    else
+    {
+        bad_addr = PARAM_SLOT_B_ADDR + 12U;
+    }
+
+    st = w25q128_page_program(bad_addr, &bad, 1U);
+    printf("TEST corrupt st=%d addr=0x%06lX\r\n",
+           (int)st, (unsigned long)bad_addr);
+
+    /* 4. 再加载，应该回退到旧槽 */
+    st = param_load(&p3, &src3);
+    printf("TEST fallback st=%d src=%d seq=%lu data0=%02X\r\n",
+           (int)st, (int)src3, (unsigned long)p3.seq, p3.data[0]);
+
+    if ((st == HAL_OK) && (src3 != src2))
+    {
+        printf("TEST fallback=%s\r\n", "OK");
+    }
+    else
+    {
+        printf("TEST fallback=%s\r\n", "FAIL");
+    }
+
+    /* 5. 把旧参数重新写回，修复坏槽 */
+    if (st == HAL_OK)
+    {
+        st = param_save(&p3);
+        printf("TEST restore st=%d\r\n", (int)st);
+    }
+}
+#endif
 
 
 
