@@ -38,16 +38,6 @@ typedef enum
 
 HAL_StatusTypeDef param_load(param_t *p, param_src_t *src);
 HAL_StatusTypeDef param_save(const param_t *p);
-static HAL_StatusTypeDef param_validate_record(const uint8_t *buf,
-                                               uint16_t buf_len,
-                                               param_t *out);
-
-
-HAL_StatusTypeDef param_save(const param_t *p);
-HAL_StatusTypeDef param_load(param_t *p, param_src_t *src);
-static uint16_t param_build_record(const param_t *p,
-                                   uint32_t seq,
-                                   uint8_t *buf);
 
 
 

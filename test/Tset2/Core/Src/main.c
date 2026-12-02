@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "cmsis_os.h"
 #include "adc.h"
 #include "dma.h"
 #include "i2c.h"
@@ -49,6 +50,7 @@
 /* USER CODE BEGIN PD */
 
 #define PARAM_TEST_ENABLE 0
+#define W4_DEMO_ENABLE 0
 
 /* USER CODE END PD */
 
@@ -107,6 +109,7 @@ uint8_t big[16], back[16];
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
+void MX_FREERTOS_Init(void);
 /* USER CODE BEGIN PFP */
 static uint32_t adc_read_avg(uint8_t n);
 static int ee_write(uint8_t addr, const uint8_t *data, uint16_t len);
@@ -170,6 +173,7 @@ int main(void)
   MX_I2C1_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+#if W4_DEMO_ENABLE
   rb_init(&uart_rb);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
   
@@ -241,16 +245,27 @@ int main(void)
         
         HAL_Delay(1000);
         param_demo();
-        
+
+#if PARAM_TEST_ENABLE
         HAL_Delay(1000);
-        #if PARAM_TEST_ENABLE
-        static void param_test_demo(void);
-        #endif
+        param_test_demo();
+#endif
         
         
         
 
+#endif
+
   /* USER CODE END 2 */
+
+  /* Init scheduler */
+  osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
+  MX_FREERTOS_Init();
+
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -534,15 +549,6 @@ expected_seq = (uint8_t)(seq + 1U);
     }
 
     (void)data_len;
-}
-
-
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
-{
-    if (htim->Instance == TIM6)
-    {
-        HAL_GPIO_TogglePin(Led_R_GPIO_Port, Led_R_Pin);
-    }
 }
 
 
@@ -1122,6 +1128,31 @@ static void param_test_demo(void)
 
 
 /* USER CODE END 4 */
+
+/**
+  * @brief  Period elapsed callback in non blocking mode
+  * @note   This function is called  when TIM7 interrupt took place, inside
+  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
+  * a global variable "uwTick" used as application time base.
+  * @param  htim : TIM handle
+  * @retval None
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  /* USER CODE BEGIN Callback 0 */
+  if (htim->Instance == TIM6)
+  {
+    HAL_GPIO_TogglePin(Led_R_GPIO_Port, Led_R_Pin);
+  }
+  /* USER CODE END Callback 0 */
+  if (htim->Instance == TIM7)
+  {
+    HAL_IncTick();
+  }
+  /* USER CODE BEGIN Callback 1 */
+
+  /* USER CODE END Callback 1 */
+}
 
 /**
   * @brief  This function is executed in case of error occurrence.

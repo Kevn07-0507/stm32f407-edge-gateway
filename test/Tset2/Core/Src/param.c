@@ -76,7 +76,6 @@ static HAL_StatusTypeDef param_validate_record(const uint8_t *buf,
                                                param_t *out)
 {
     uint16_t version;
-    uint32_t seq;
     uint16_t len;
     uint16_t total;
     uint16_t crc_calc;
