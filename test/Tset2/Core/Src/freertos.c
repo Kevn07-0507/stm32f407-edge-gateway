@@ -51,13 +51,19 @@ static volatile uint32_t prod_count = 0;
 static volatile uint32_t cons_count = 0;
 static volatile uint32_t drop_count = 0;
 
+static volatile uint32_t ctrl_count = 0;
+static volatile uint32_t can_count = 0;
+static volatile uint32_t sensor_count = 0;
+static volatile uint32_t diag_count = 0;
+static volatile uint32_t monitor_count = 0;
+
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
   .stack_size = 256 * 4,
-  .priority = (osPriority_t) osPriorityNormal,
+  .priority = (osPriority_t) osPriorityLow,
 };
 /* Definitions for LedTask */
 osThreadId_t LedTaskHandle;
@@ -73,52 +79,40 @@ const osThreadAttr_t UartTask_attributes = {
   .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
-/* Definitions for ProducerTask */
-osThreadId_t ProducerTaskHandle;
-const osThreadAttr_t ProducerTask_attributes = {
-  .name = "ProducerTask",
-  .stack_size = 128 * 4,
-  .priority = (osPriority_t) osPriorityBelowNormal,
-};
-/* Definitions for ConsumerTask */
-osThreadId_t ConsumerTaskHandle;
-const osThreadAttr_t ConsumerTask_attributes = {
-  .name = "ConsumerTask",
+/* Definitions for CtrlTask */
+osThreadId_t CtrlTaskHandle;
+const osThreadAttr_t CtrlTask_attributes = {
+  .name = "CtrlTask",
   .stack_size = 256 * 4,
-  .priority = (osPriority_t) osPriorityLow,
+  .priority = (osPriority_t) osPriorityHigh,
 };
-/* Definitions for HighTask */
-osThreadId_t HighTaskHandle;
-const osThreadAttr_t HighTask_attributes = {
-  .name = "HighTask",
-  .stack_size = 256 * 4,
-  .priority = (osPriority_t) osPriorityHigh7,
-};
-/* Definitions for MidTask */
-osThreadId_t MidTaskHandle;
-const osThreadAttr_t MidTask_attributes = {
-  .name = "MidTask",
+/* Definitions for CanTask */
+osThreadId_t CanTaskHandle;
+const osThreadAttr_t CanTask_attributes = {
+  .name = "CanTask",
   .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityAboveNormal,
 };
-/* Definitions for LowTask */
-osThreadId_t LowTaskHandle;
-const osThreadAttr_t LowTask_attributes = {
-  .name = "LowTask",
+/* Definitions for SensorTask */
+osThreadId_t SensorTaskHandle;
+const osThreadAttr_t SensorTask_attributes = {
+  .name = "SensorTask",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
+/* Definitions for DiagTask */
+osThreadId_t DiagTaskHandle;
+const osThreadAttr_t DiagTask_attributes = {
+  .name = "DiagTask",
   .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityBelowNormal,
 };
-/* Definitions for StackTask */
-osThreadId_t StackTaskHandle;
-const osThreadAttr_t StackTask_attributes = {
-  .name = "StackTask",
-  .stack_size = 128 * 4,
+/* Definitions for MonitorTask */
+osThreadId_t MonitorTaskHandle;
+const osThreadAttr_t MonitorTask_attributes = {
+  .name = "MonitorTask",
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityLow,
-};
-/* Definitions for DemoQueue */
-osMessageQueueId_t DemoQueueHandle;
-const osMessageQueueAttr_t DemoQueue_attributes = {
-  .name = "DemoQueue"
 };
 
 /* Private function prototypes -----------------------------------------------*/
@@ -129,12 +123,11 @@ const osMessageQueueAttr_t DemoQueue_attributes = {
 void StartDefaultTask(void *argument);
 void StartLedTask(void *argument);
 void StartUartTask(void *argument);
-void StartProducerTask(void *argument);
-void StartConsumerTask(void *argument);
-void StartHighTask(void *argument);
-void StartMidTask(void *argument);
-void StartLowTask(void *argument);
-void StartStackTask(void *argument);
+void StartCtrlTask(void *argument);
+void StartCanTask(void *argument);
+void StartSensorTask(void *argument);
+void StartDiagTask(void *argument);
+void StartMonitorTask(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -182,10 +175,6 @@ void MX_FREERTOS_Init(void) {
   /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
 
-  /* Create the queue(s) */
-  /* creation of DemoQueue */
-  DemoQueueHandle = osMessageQueueNew (5, sizeof(uint32_t), &DemoQueue_attributes);
-
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
   /* USER CODE END RTOS_QUEUES */
@@ -200,23 +189,20 @@ void MX_FREERTOS_Init(void) {
   /* creation of UartTask */
   UartTaskHandle = osThreadNew(StartUartTask, NULL, &UartTask_attributes);
 
-  /* creation of ProducerTask */
-  ProducerTaskHandle = osThreadNew(StartProducerTask, NULL, &ProducerTask_attributes);
+  /* creation of CtrlTask */
+  CtrlTaskHandle = osThreadNew(StartCtrlTask, NULL, &CtrlTask_attributes);
 
-  /* creation of ConsumerTask */
-  ConsumerTaskHandle = osThreadNew(StartConsumerTask, NULL, &ConsumerTask_attributes);
+  /* creation of CanTask */
+  CanTaskHandle = osThreadNew(StartCanTask, NULL, &CanTask_attributes);
 
-  /* creation of HighTask */
-  HighTaskHandle = osThreadNew(StartHighTask, NULL, &HighTask_attributes);
+  /* creation of SensorTask */
+  SensorTaskHandle = osThreadNew(StartSensorTask, NULL, &SensorTask_attributes);
 
-  /* creation of MidTask */
-  MidTaskHandle = osThreadNew(StartMidTask, NULL, &MidTask_attributes);
+  /* creation of DiagTask */
+  DiagTaskHandle = osThreadNew(StartDiagTask, NULL, &DiagTask_attributes);
 
-  /* creation of LowTask */
-  LowTaskHandle = osThreadNew(StartLowTask, NULL, &LowTask_attributes);
-
-  /* creation of StackTask */
-  StackTaskHandle = osThreadNew(StartStackTask, NULL, &StackTask_attributes);
+  /* creation of MonitorTask */
+  MonitorTaskHandle = osThreadNew(StartMonitorTask, NULL, &MonitorTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -243,15 +229,7 @@ void StartDefaultTask(void *argument)
 
   for (;;)
   {
-    printf("STACK Led=%lu Uart=%lu Prod=%lu Cons=%lu High=%lu Mid=%lu Low=%lu Stack=%lu\r\n",
-           (unsigned long)osThreadGetStackSpace(LedTaskHandle),
-           (unsigned long)osThreadGetStackSpace(UartTaskHandle),
-           (unsigned long)osThreadGetStackSpace(ProducerTaskHandle),
-           (unsigned long)osThreadGetStackSpace(ConsumerTaskHandle),
-           (unsigned long)osThreadGetStackSpace(HighTaskHandle),
-           (unsigned long)osThreadGetStackSpace(MidTaskHandle),
-           (unsigned long)osThreadGetStackSpace(LowTaskHandle),
-           (unsigned long)osThreadGetStackSpace(StackTaskHandle));
+   
 
     osDelay(1000);
   }
@@ -302,188 +280,124 @@ void StartUartTask(void *argument)
   /* USER CODE END StartUartTask */
 }
 
-/* USER CODE BEGIN Header_StartProducerTask */
+/* USER CODE BEGIN Header_StartCtrlTask */
 /**
-* @brief Function implementing the ProducerTask thread.
+* @brief Function implementing the CtrlTask thread.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartProducerTask */
-void StartProducerTask(void *argument)
+/* USER CODE END Header_StartCtrlTask */
+void StartCtrlTask(void *argument)
 {
-  /* USER CODE BEGIN StartProducerTask */
+  /* USER CODE BEGIN StartCtrlTask */
   /* Infinite loop */
-  uint32_t value = 0;
-  uint32_t old_value;
-  uint8_t  old_prio;
-
   (void)argument;
 
   for (;;)
   {
-    if (osMessageQueuePut(DemoQueueHandle, &value, 0U, 0U) != osOK)
-    {
-      /* ���������ȶ���� */
-      if (osMessageQueueGet(DemoQueueHandle, &old_value, &old_prio, 0U) == osOK)
-      {
-        drop_count++;
-      }
-
-      /* �ٷ��µ� */
-      (void)osMessageQueuePut(DemoQueueHandle, &value, 0U, 0U);
-    }
-
-    prod_count++;
-    value++;
-    osDelay(100U);  }
-  /* USER CODE END StartProducerTask */
-}
-
-/* USER CODE BEGIN Header_StartConsumerTask */
-/**
-* @brief Function implementing the ConsumerTask thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartConsumerTask */
-void StartConsumerTask(void *argument)
-{
-  /* USER CODE BEGIN StartConsumerTask */
-  /* Infinite loop */
-  uint32_t value;
-  uint8_t  prio;
-
-  (void)argument;
-
-  for (;;)
-  {
-    if (osMessageQueueGet(DemoQueueHandle, &value, &prio, 0U) == osOK)
-    {
-      cons_count++;
-
-      if ((cons_count % 5U) == 0U)
-      {
-        /*printf("Q prod=%lu cons=%lu drop=%lu count=%lu value=%lu\r\n",
-               (unsigned long)prod_count,
-               (unsigned long)cons_count,
-               (unsigned long)drop_count,
-               (unsigned long)osMessageQueueGetCount(DemoQueueHandle),
-               (unsigned long)value);   */
-      }
-    }
-
-    osDelay(130U);
-  }
-  /* USER CODE END StartConsumerTask */
-}
-
-/* USER CODE BEGIN Header_StartHighTask */
-/**
-* @brief Function implementing the HighTask thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartHighTask */
-void StartHighTask(void *argument)
-{
-  /* USER CODE BEGIN StartHighTask */
-  /* Infinite loop */
-  uint32_t t0;
-
-  (void)argument;
-
-  for (;;)
-  {
-    printf("High start tick=%lu\r\n", (unsigned long)HAL_GetTick());
-
-    t0 = HAL_GetTick();
-    while ((HAL_GetTick() - t0) < 10U)
-    {
-    }
-
-    printf("High end   tick=%lu\r\n", (unsigned long)HAL_GetTick());
-    osDelay(200);
-  }
-  /* USER CODE END StartHighTask */
-}
-
-/* USER CODE BEGIN Header_StartMidTask */
-/**
-* @brief Function implementing the MidTask thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartMidTask */
-void StartMidTask(void *argument)
-{
-  /* USER CODE BEGIN StartMidTask */
-  /* Infinite loop */
-  uint32_t t0;
-
-  (void)argument;
-
-  for (;;)
-  {
-    printf("Mid  start tick=%lu\r\n", (unsigned long)HAL_GetTick());
-
-    t0 = HAL_GetTick();
-    while ((HAL_GetTick() - t0) < 50U)
-    {
-    }
-
-    printf("Mid  end   tick=%lu\r\n", (unsigned long)HAL_GetTick());
-    osDelay(500);
-  }
-  /* USER CODE END StartMidTask */
-}
-
-/* USER CODE BEGIN Header_StartLowTask */
-/**
-* @brief Function implementing the LowTask thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartLowTask */
-void StartLowTask(void *argument)
-{
-  /* USER CODE BEGIN StartLowTask */
-  /* Infinite loop */
-  uint32_t t0;
-
-  (void)argument;
-
-  for (;;)
-  {
-    printf("Low  start tick=%lu\r\n", (unsigned long)HAL_GetTick());
-
-    t0 = HAL_GetTick();
-    while ((HAL_GetTick() - t0) < 300U)
-    {
-    }
-
-    printf("Low  end   tick=%lu\r\n", (unsigned long)HAL_GetTick());
-    osDelay(500);
-  }
-  /* USER CODE END StartLowTask */
-}
-
-/* USER CODE BEGIN Header_StartStackTask */
-/**
-* @brief Function implementing the StackTask thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartStackTask */
-void StartStackTask(void *argument)
-{
-  /* USER CODE BEGIN StartStackTask */
-  (void)argument;
-
-  for (;;)
-  {
+    ctrl_count++;
     osDelay(1000);
   }
-  /* USER CODE END StartStackTask */
+  /* USER CODE END StartCtrlTask */
+}
+
+/* USER CODE BEGIN Header_StartCanTask */
+/**
+* @brief Function implementing the CanTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartCanTask */
+void StartCanTask(void *argument)
+{
+  /* USER CODE BEGIN StartCanTask */
+  /* Infinite loop */
+  (void)argument;
+
+  for (;;)
+  {
+    can_count++;
+    osDelay(1000);
+  }
+  /* USER CODE END StartCanTask */
+}
+
+/* USER CODE BEGIN Header_StartSensorTask */
+/**
+* @brief Function implementing the SensorTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartSensorTask */
+void StartSensorTask(void *argument)
+{
+  /* USER CODE BEGIN StartSensorTask */
+  /* Infinite loop */
+   (void)argument;
+
+  for (;;)
+  {
+    sensor_count++;
+    osDelay(1000);
+  }
+  /* USER CODE END StartSensorTask */
+}
+
+/* USER CODE BEGIN Header_StartDiagTask */
+/**
+* @brief Function implementing the DiagTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartDiagTask */
+void StartDiagTask(void *argument)
+{
+  /* USER CODE BEGIN StartDiagTask */
+  /* Infinite loop */
+  (void)argument;
+
+  for (;;)
+  {
+    diag_count++;
+    osDelay(1000);
+  }
+  /* USER CODE END StartDiagTask */
+}
+
+/* USER CODE BEGIN Header_StartMonitorTask */
+/**
+* @brief Function implementing the MonitorTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartMonitorTask */
+void StartMonitorTask(void *argument)
+{
+  /* USER CODE BEGIN StartMonitorTask */
+  /* Infinite loop */
+   (void)argument;
+
+  for (;;)
+  {
+    monitor_count++;
+
+    printf("COUNT Ctrl=%lu Can=%lu Sensor=%lu Diag=%lu Mon=%lu\r\n",
+           (unsigned long)ctrl_count,
+           (unsigned long)can_count,
+           (unsigned long)sensor_count,
+           (unsigned long)diag_count,
+           (unsigned long)monitor_count);
+
+    printf("STACK Ctrl=%lu Can=%lu Sensor=%lu Diag=%lu Mon=%lu\r\n",
+           (unsigned long)osThreadGetStackSpace(CtrlTaskHandle),
+           (unsigned long)osThreadGetStackSpace(CanTaskHandle),
+           (unsigned long)osThreadGetStackSpace(SensorTaskHandle),
+           (unsigned long)osThreadGetStackSpace(DiagTaskHandle),
+           (unsigned long)osThreadGetStackSpace(MonitorTaskHandle));
+
+    osDelay(1000);
+  }
+  /* USER CODE END StartMonitorTask */
 }
 
 /* Private application code --------------------------------------------------*/
