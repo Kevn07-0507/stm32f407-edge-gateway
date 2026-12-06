@@ -37,6 +37,7 @@
 #include "at24c02.h"
 #include "w25q128.h"
 #include "param.h"
+#include "mpu6050.h"
 
 
 /* USER CODE END Includes */
@@ -255,6 +256,22 @@ int main(void)
         
 
 #endif
+HAL_Delay(100);
+
+
+
+if (mpu6050_init(&hi2c1) == HAL_OK)
+{
+    printf("MPU6050 init OK\r\n");
+    HAL_Delay(10);
+}
+else
+{
+    printf("MPU6050 init fail\r\n");
+}
+
+
+
 
   /* USER CODE END 2 */
 

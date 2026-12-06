@@ -26,11 +26,24 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
+#include "mpu6050.h"
 
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+
+typedef struct
+{
+    uint32_t tick;
+    int16_t  ax;
+    int16_t  ay;
+    int16_t  az;
+    int16_t  temp;
+    int16_t  gx;
+    int16_t  gy;
+    int16_t  gz;
+} sensor_msg_t;
 
 /* USER CODE END PTD */
 
@@ -56,6 +69,10 @@ static volatile uint32_t can_count = 0;
 static volatile uint32_t sensor_count = 0;
 static volatile uint32_t diag_count = 0;
 static volatile uint32_t monitor_count = 0;
+static volatile uint32_t sensor_drop  = 0;
+
+static osMessageQueueId_t SensorQueueHandle;
+
 
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
@@ -177,6 +194,16 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
+    SensorQueueHandle = osMessageQueueNew(10U, sizeof(sensor_msg_t), NULL);
+
+    if (SensorQueueHandle == NULL)
+    {
+        printf("SensorQueue create fail\r\n");
+    }
+    
+    
+    
+    
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -291,12 +318,25 @@ void StartCtrlTask(void *argument)
 {
   /* USER CODE BEGIN StartCtrlTask */
   /* Infinite loop */
+  sensor_msg_t msg;
+
   (void)argument;
 
   for (;;)
   {
-    ctrl_count++;
-    osDelay(1000);
+    if (osMessageQueueGet(SensorQueueHandle, &msg, NULL, osWaitForever) == osOK)
+    {
+      ctrl_count++;
+
+      if ((ctrl_count % 10U) == 0U)
+      {
+        printf("S t=%lu a=%d,%d,%d g=%d,%d,%d temp=%d\r\n",
+               (unsigned long)msg.tick,
+               msg.ax, msg.ay, msg.az,
+               msg.gx, msg.gy, msg.gz,
+               msg.temp);
+      }
+    }
   }
   /* USER CODE END StartCtrlTask */
 }
@@ -333,12 +373,46 @@ void StartSensorTask(void *argument)
 {
   /* USER CODE BEGIN StartSensorTask */
   /* Infinite loop */
-   (void)argument;
+  sensor_msg_t msg;
+  mpu6050_raw_t raw;
+  uint32_t next;
+  uint32_t oldest;
+  uint8_t  prio;
+
+  (void)argument;
+
+  (void)mpu6050_read_raw(&raw);
+
+  next = osKernelGetTickCount();
 
   for (;;)
   {
-    sensor_count++;
-    osDelay(1000);
+    if (mpu6050_read_raw(&raw) == HAL_OK)
+    {
+      msg.tick = osKernelGetTickCount();
+      msg.ax   = raw.ax;
+      msg.ay   = raw.ay;
+      msg.az   = raw.az;
+      msg.temp = raw.temp;
+      msg.gx   = raw.gx;
+      msg.gy   = raw.gy;
+      msg.gz   = raw.gz;
+
+      if (osMessageQueuePut(SensorQueueHandle, &msg, 0U, 0U) != osOK)
+      {
+        if (osMessageQueueGet(SensorQueueHandle, &oldest, &prio, 0U) == osOK)
+        {
+          sensor_drop++;
+        }
+
+        (void)osMessageQueuePut(SensorQueueHandle, &msg, 0U, 0U);
+      }
+
+      sensor_count++;
+    }
+
+    next += 10U;
+    osDelayUntil(next);
   }
   /* USER CODE END StartSensorTask */
 }
@@ -394,6 +468,10 @@ void StartMonitorTask(void *argument)
            (unsigned long)osThreadGetStackSpace(SensorTaskHandle),
            (unsigned long)osThreadGetStackSpace(DiagTaskHandle),
            (unsigned long)osThreadGetStackSpace(MonitorTaskHandle));
+           
+    printf("SENSOR q=%lu drop=%lu\r\n",
+       (unsigned long)osMessageQueueGetCount(SensorQueueHandle),
+       (unsigned long)sensor_drop);
 
     osDelay(1000);
   }
