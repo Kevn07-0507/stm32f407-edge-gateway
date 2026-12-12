@@ -38,6 +38,7 @@
 #include "w25q128.h"
 #include "param.h"
 #include "mpu6050.h"
+#include "w6_rtos.h"
 
 
 /* USER CODE END Includes */
@@ -52,6 +53,7 @@
 
 #define PARAM_TEST_ENABLE 0
 #define W4_DEMO_ENABLE 0
+#define W6_RTOS_DEMO_ENABLE 1
 
 /* USER CODE END PD */
 
@@ -174,6 +176,9 @@ int main(void)
   MX_I2C1_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+  
+  
+  
 #if W4_DEMO_ENABLE
   rb_init(&uart_rb);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
@@ -278,6 +283,11 @@ else
   /* Init scheduler */
   osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
   MX_FREERTOS_Init();
+
+#if W6_RTOS_DEMO_ENABLE
+W6_RtosInit();
+#endif
+  
 
   /* Start scheduler */
   osKernelStart();
@@ -1159,7 +1169,17 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   /* USER CODE BEGIN Callback 0 */
   if (htim->Instance == TIM6)
   {
-    HAL_GPIO_TogglePin(Led_R_GPIO_Port, Led_R_Pin);
+    
+      
+    
+    #if W4_DEMO_ENABLE
+        HAL_GPIO_TogglePin(Led_R_GPIO_Port, Led_R_Pin);
+    #endif
+
+    #if W6_RTOS_DEMO_ENABLE
+        W6_RtosTimerISR();
+    #endif
+    
   }
   /* USER CODE END Callback 0 */
   if (htim->Instance == TIM7)

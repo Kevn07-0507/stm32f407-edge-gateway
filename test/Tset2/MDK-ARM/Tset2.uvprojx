@@ -845,6 +845,11 @@
               <FileType>1</FileType>
               <FilePath>..\Core\Src\mpu6050.c</FilePath>
             </File>
+            <File>
+              <FileName>w6_rtos.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\w6_rtos.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
