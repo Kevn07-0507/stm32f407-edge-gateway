@@ -59,8 +59,12 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define Led_R_Pin GPIO_PIN_6
 #define Led_R_GPIO_Port GPIOF
+#define UART_RX_DATA_FLAG (1U << 0)
 
 /* USER CODE BEGIN Private defines */
+HAL_StatusTypeDef AppUartRx_Start(void);
+int AppUartRx_ReadByte(uint8_t *byte);
+uint8_t AppAdc_Read(uint16_t *pot_raw, uint16_t *temp_raw);
 
 /* USER CODE END Private defines */
 

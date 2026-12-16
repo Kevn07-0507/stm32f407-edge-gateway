@@ -27,6 +27,11 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "mpu6050.h"
+#include "w6_d3.h"
+#include "protocol.h"
+#include "w6_can.h"
+#include "tim.h"
+
 
 /* USER CODE END Includes */
 
@@ -49,6 +54,7 @@ typedef struct
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define UART_PREVIEW_PERIOD_MS  500U
 
 /* USER CODE END PD */
 
@@ -72,6 +78,13 @@ static volatile uint32_t monitor_count = 0;
 static volatile uint32_t sensor_drop  = 0;
 
 static osMessageQueueId_t SensorQueueHandle;
+
+extern volatile uint32_t g_report_period_ms;
+
+static sensor_msg_t s_latest_sample;
+static uint8_t s_latest_valid = 0U;
+static osMutexId_t s_snap_mutex;
+extern volatile uint32_t pwm_freq;
 
 
 /* USER CODE END Variables */
@@ -182,6 +195,12 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_MUTEX */
   /* add mutexes, ... */
+    s_snap_mutex = osMutexNew(NULL);
+
+  if (s_snap_mutex == NULL)
+  {
+    printf("SNAP mutex create failed\r\n");
+  }
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
@@ -236,6 +255,11 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
+  #if W6_D3_DEMO_ENABLE
+  W6_D3_Init();
+  #endif
+  
+  
   /* add events, ... */
   /* USER CODE END RTOS_EVENTS */
 
@@ -297,12 +321,44 @@ void StartUartTask(void *argument)
 {
   /* USER CODE BEGIN StartUartTask */
     (void)argument;
+    if (AppUartRx_Start() != HAL_OK)
+    {
+        printf("UART RX: start failed\r\n");
+        osThreadExit();
+    }
+        protocol_init();
+    printf("UART RX: ready\r\n");
   /* Infinite loop */
   for(;;)
   {
+      uint8_t byte, first = 0U;
+        unsigned int count = 0U;
+        uint32_t flags = osThreadFlagsWait(UART_RX_DATA_FLAG,
+                                          osFlagsWaitAny, osWaitForever);
+        if ((flags & osFlagsError) != 0U)
+        {
+            printf("UART RX: wait error=0x%08lX\r\n", (unsigned long)flags);
+            osDelay(100U);
+            continue;
+        }
+        while (AppUartRx_ReadByte(&byte) == 0)
+        {
+             protocol_feed(byte);
+
+            if (count == 0U) first = byte;
+            count++;
+        }
+        if (count != 0U)
+        {
+            printf("UART RX: drained=%u, first=0x%02X, good=%lu, crc=%lu\r\n",
+                   (unsigned int)count,
+                   (unsigned int)first,
+                   (unsigned long)protocol_good_frames(),
+                   (unsigned long)protocol_crc_errors());
+        }
      /* printf("UART task tick=%lu\r\n",
            (unsigned long)HAL_GetTick());   */
-    osDelay(500);
+    
   }
   /* USER CODE END StartUartTask */
 }
@@ -320,22 +376,27 @@ void StartCtrlTask(void *argument)
   /* Infinite loop */
   sensor_msg_t msg;
 
+
   (void)argument;
 
   for (;;)
   {
     if (osMessageQueueGet(SensorQueueHandle, &msg, NULL, osWaitForever) == osOK)
     {
+      uint32_t period = g_report_period_ms;
+        
+        if (s_snap_mutex != NULL)
+      {
+        (void)osMutexAcquire(s_snap_mutex, osWaitForever);
+        s_latest_sample = msg;
+        s_latest_valid = 1U;
+        (void)osMutexRelease(s_snap_mutex);
+      }
+
+
       ctrl_count++;
 
-      if ((ctrl_count % 10U) == 0U)
-      {
-        printf("S t=%lu a=%d,%d,%d g=%d,%d,%d temp=%d\r\n",
-               (unsigned long)msg.tick,
-               msg.ax, msg.ay, msg.az,
-               msg.gx, msg.gy, msg.gz,
-               msg.temp);
-      }
+      
     }
   }
   /* USER CODE END StartCtrlTask */
@@ -352,12 +413,122 @@ void StartCanTask(void *argument)
 {
   /* USER CODE BEGIN StartCanTask */
   /* Infinite loop */
+     
+  uint16_t tx_seq = 0U;
+    uint32_t next_tick;
+    uint32_t last_tx = osKernelGetTickCount();
   (void)argument;
+    
+   if (W6_CanInit() != HAL_OK)
+  {
+    printf("CAN init FAIL\r\n");
+    for (;;)
+    {
+      osDelay(1000);
+    }
+  }
+
+  printf("CAN init OK, 500k normal\r\n");
+  next_tick = osKernelGetTickCount();
+  last_tx = next_tick;
+  
 
   for (;;)
   {
+    uint32_t now = osKernelGetTickCount();
+    uint32_t period ;
+      next_tick += 10U;
+      if ((int32_t)(next_tick - now) > 0)
+    {
+      osDelayUntil(next_tick);
+    }
+    else
+    {
+      next_tick = now;
+    }
+
+    now = osKernelGetTickCount();
+    period = g_report_period_ms;
+
+    if ((uint32_t)(now - last_tx) >= period)
+    {
+      
+      sensor_msg_t snap = {0};
+      uint8_t valid = 0U;
+      uint8_t data[8];
+      uint16_t pot_raw = 0U;
+      uint16_t temp_raw = 0U;
+      uint16_t pot_mv = 0U;
+      uint16_t temp_t10 = 0U;
+      uint16_t duty;
+      uint32_t freq;
+
+      last_tx = now;
+
+      if (s_snap_mutex != NULL)
+      {
+        (void)osMutexAcquire(s_snap_mutex, osWaitForever);
+        snap = s_latest_sample;
+        valid = s_latest_valid;
+        (void)osMutexRelease(s_snap_mutex);
+      }
+
+      if (valid != 0U)
+      {
+        tx_seq++;
+
+        data[0] = (uint8_t)((uint16_t)snap.ax >> 8);
+        data[1] = (uint8_t)((uint16_t)snap.ax & 0xFFU);
+        data[2] = (uint8_t)((uint16_t)snap.ay >> 8);
+        data[3] = (uint8_t)((uint16_t)snap.ay & 0xFFU);
+        data[4] = (uint8_t)((uint16_t)snap.az >> 8);
+        data[5] = (uint8_t)((uint16_t)snap.az & 0xFFU);
+        data[6] = (uint8_t)(tx_seq >> 8);
+        data[7] = (uint8_t)(tx_seq & 0xFFU);
+
+        if (W6_CanSendFrame(0x123U, data, 8U) != HAL_OK)
+        {
+          printf("CAN tx 0x123 fail/timeout\r\n");
+        }
+      }
+      if (AppAdc_Read(&pot_raw, &temp_raw) != 0U)
+      {
+        uint32_t mv_pot = ((uint32_t)pot_raw * 3300U + 2047U) / 4095U;
+        uint32_t mv_temp = ((uint32_t)temp_raw * 3300U + 2047U) / 4095U;
+        int32_t t10 = ((int32_t)mv_temp - 760) * 4 + 250;
+
+        pot_mv = (uint16_t)mv_pot;
+        temp_t10 = (uint16_t)(int16_t)t10;
+      }
+      
+      freq = pwm_freq;
+      if (freq > 65535U)
+      {
+        freq = 65535U;
+      }
+
+      duty = (uint16_t)__HAL_TIM_GET_COMPARE(&htim1, TIM_CHANNEL_1);
+
+      data[0] = (uint8_t)(pot_mv >> 8);
+      data[1] = (uint8_t)(pot_mv & 0xFFU);
+      data[2] = (uint8_t)(temp_t10 >> 8);
+      data[3] = (uint8_t)(temp_t10 & 0xFFU);
+      data[4] = (uint8_t)(freq >> 8);
+      data[5] = (uint8_t)(freq & 0xFFU);
+      data[6] = (uint8_t)(duty >> 8);
+      data[7] = (uint8_t)(duty & 0xFFU);
+
+      if (W6_CanSendFrame(0x122U, data, 8U) != HAL_OK)
+      {
+        printf("CAN tx 0x122 fail/timeout\r\n");
+      }
+      
+      
+    }
+
+    W6_CanPollRx();
     can_count++;
-    osDelay(1000);
+    
   }
   /* USER CODE END StartCanTask */
 }
@@ -376,8 +547,9 @@ void StartSensorTask(void *argument)
   sensor_msg_t msg;
   mpu6050_raw_t raw;
   uint32_t next;
-  uint32_t oldest;
+  sensor_msg_t oldest;
   uint8_t  prio;
+  osStatus_t put_status;
 
   (void)argument;
 
@@ -398,17 +570,23 @@ void StartSensorTask(void *argument)
       msg.gy   = raw.gy;
       msg.gz   = raw.gz;
 
-      if (osMessageQueuePut(SensorQueueHandle, &msg, 0U, 0U) != osOK)
+      put_status = osMessageQueuePut(SensorQueueHandle, &msg, 0U, 0U);
+      if (put_status == osErrorResource)
       {
-        if (osMessageQueueGet(SensorQueueHandle, &oldest, &prio, 0U) == osOK)
+        if (osMessageQueueGet(SensorQueueHandle, &oldest, NULL, 0U) == osOK)
         {
           sensor_drop++;
         }
-
-        (void)osMessageQueuePut(SensorQueueHandle, &msg, 0U, 0U);
+        put_status = osMessageQueuePut(SensorQueueHandle, &msg, 0U, 0U);
       }
 
-      sensor_count++;
+    #if W6_D3_DEMO_ENABLE
+          if (put_status == osOK)
+          {
+            W6_D3_MarkSensorReady();
+          }
+    #endif
+          sensor_count++;
     }
 
     next += 10U;
@@ -428,12 +606,34 @@ void StartDiagTask(void *argument)
 {
   /* USER CODE BEGIN StartDiagTask */
   /* Infinite loop */
+    sensor_msg_t snap = {0};
+  uint8_t valid;
+    
   (void)argument;
 
-  for (;;)
+ for (;;)
   {
     diag_count++;
-    osDelay(1000);
+    valid = 0U;
+
+    if (s_snap_mutex != NULL)
+    {
+      (void)osMutexAcquire(s_snap_mutex, osWaitForever);
+      snap = s_latest_sample;
+      valid = s_latest_valid;
+      (void)osMutexRelease(s_snap_mutex);
+    }
+
+    if (valid != 0U)
+    {
+      printf("S t=%lu a=%d,%d,%d g=%d,%d,%d temp=%d\r\n",
+             (unsigned long)snap.tick,
+             snap.ax, snap.ay, snap.az,
+             snap.gx, snap.gy, snap.gz,
+             snap.temp);
+    }
+
+    osDelay(UART_PREVIEW_PERIOD_MS);
   }
   /* USER CODE END StartDiagTask */
 }
@@ -455,7 +655,7 @@ void StartMonitorTask(void *argument)
   {
     monitor_count++;
 
-    printf("COUNT Ctrl=%lu Can=%lu Sensor=%lu Diag=%lu Mon=%lu\r\n",
+    /*printf("COUNT Ctrl=%lu Can=%lu Sensor=%lu Diag=%lu Mon=%lu\r\n",
            (unsigned long)ctrl_count,
            (unsigned long)can_count,
            (unsigned long)sensor_count,
@@ -471,7 +671,7 @@ void StartMonitorTask(void *argument)
            
     printf("SENSOR q=%lu drop=%lu\r\n",
        (unsigned long)osMessageQueueGetCount(SensorQueueHandle),
-       (unsigned long)sensor_drop);
+       (unsigned long)sensor_drop);    */
 
     osDelay(1000);
   }

@@ -850,6 +850,21 @@
               <FileType>1</FileType>
               <FilePath>..\Core\Src\w6_rtos.c</FilePath>
             </File>
+            <File>
+              <FileName>w6_d2.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\w6_d2.c</FilePath>
+            </File>
+            <File>
+              <FileName>w6_d3.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\w6_d3.c</FilePath>
+            </File>
+            <File>
+              <FileName>w6_can.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\w6_can.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1316,6 +1331,11 @@
               <FileName>stm32f4xx_hal_uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>stm32f4xx_hal_can.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Drivers\STM32F4xx_HAL_Driver\Src\stm32f4xx_hal_can.c</FilePath>
             </File>
           </Files>
         </Group>

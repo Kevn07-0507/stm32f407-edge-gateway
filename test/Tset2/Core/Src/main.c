@@ -39,6 +39,9 @@
 #include "param.h"
 #include "mpu6050.h"
 #include "w6_rtos.h"
+#include "w6_d2.h"
+#include "w6_d3.h"
+#include "stm32f4xx_hal_conf.h"
 
 
 /* USER CODE END Includes */
@@ -53,7 +56,12 @@
 
 #define PARAM_TEST_ENABLE 0
 #define W4_DEMO_ENABLE 0
-#define W6_RTOS_DEMO_ENABLE 1
+#define W6_RTOS_DEMO_ENABLE 0
+
+#define APP_REPORT_PERIOD_DEFAULT  10U
+#define APP_REPORT_PERIOD_MIN       10U
+#define APP_REPORT_PERIOD_MAX     1000U
+
 
 /* USER CODE END PD */
 
@@ -107,6 +115,10 @@ uint8_t pr[10] = {0};
 
 uint8_t big[16], back[16];
 
+extern osThreadId_t UartTaskHandle;
+
+volatile uint32_t g_report_period_ms = APP_REPORT_PERIOD_DEFAULT;
+
 
 /* USER CODE END PV */
 
@@ -127,6 +139,10 @@ static void param_demo(void);
 #if PARAM_TEST_ENABLE
 static void param_test_demo(void);
 #endif
+
+static void app_config_load(void);
+static uint8_t app_config_save_period(uint16_t period_ms);
+
 
 
 
@@ -274,6 +290,23 @@ else
 {
     printf("MPU6050 init fail\r\n");
 }
+app_config_load();
+
+
+  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 500U);
+
+  if (HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1) != HAL_OK)
+  {
+    printf("PWM start FAIL\r\n");
+  }
+  else
+  {
+    printf("PWM start OK: PA8 1kHz, duty=50%%\r\n");
+  }
+    if (HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_1) != HAL_OK)
+  {
+    printf("TIM2 capture start FAIL\r\n");
+  }
 
 
 
@@ -286,6 +319,9 @@ else
 
 #if W6_RTOS_DEMO_ENABLE
 W6_RtosInit();
+#endif
+#if W6_D2_DEMO_ENABLE
+W6_D2_Init();
 #endif
   
 
@@ -453,7 +489,7 @@ int fputc(int ch, FILE *f)
     HAL_UART_Transmit(&huart1, &c, 1, 100u);
     return ch;
 }
-  /*
+  
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     
@@ -487,7 +523,20 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     }
     }
     
-}        */
+}        
+
+HAL_StatusTypeDef AppUartRx_Start(void)
+{
+    rb_init(&uart_rb);
+    return HAL_UARTEx_ReceiveToIdle_DMA(&huart1, dma_buf, sizeof(dma_buf));
+}
+
+int AppUartRx_ReadByte(uint8_t *byte)
+{
+    return rb_get(&uart_rb, byte);
+}
+
+
 
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
@@ -515,6 +564,10 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 
         /* Normal ģʽ��һ֡������������� */
         HAL_UARTEx_ReceiveToIdle_DMA(&huart1, dma_buf, sizeof(dma_buf));
+        if (UartTaskHandle != NULL)
+        {
+            (void)osThreadFlagsSet(UartTaskHandle, UART_RX_DATA_FLAG);
+        }
     }
 }
 
@@ -532,6 +585,105 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
          
          
      }
+}
+
+static void app_send_frame(uint8_t cmd, uint8_t seq,
+                           const uint8_t *data, uint8_t data_len)
+{
+    static uint8_t buf[PROTO_MAX_LEN + 5U];
+    uint8_t len = (uint8_t)(2U + data_len);
+    uint16_t pos = 0U;
+    uint16_t crc;
+    uint8_t i;
+
+    buf[pos++] = PROTO_HEAD1;
+    buf[pos++] = PROTO_HEAD2;
+    buf[pos++] = len;
+    buf[pos++] = cmd;
+    buf[pos++] = seq;
+
+    for (i = 0U; i < data_len; ++i)
+    {
+        buf[pos++] = data[i];
+    }
+
+    crc = crc16_ccitt_false(&buf[2], (uint16_t)(len + 1U));
+    buf[pos++] = (uint8_t)(crc >> 8);
+    buf[pos++] = (uint8_t)(crc & 0xFFU);
+
+    (void)HAL_UART_Transmit(&huart1, buf, pos, 100U);
+}
+
+
+static void app_config_load(void)
+{
+    param_t p;
+    param_src_t src;
+    uint16_t period;
+
+    g_report_period_ms = APP_REPORT_PERIOD_DEFAULT;
+
+    if (w25q128_init(&hspi1) != HAL_OK)
+    {
+        printf("CFG: flash init failed, default=%u\r\n",
+               (unsigned)APP_REPORT_PERIOD_DEFAULT);
+        return;
+    }
+
+    if (param_load(&p, &src) != HAL_OK)
+    {
+        printf("CFG: no valid param, default=%u\r\n",
+               (unsigned)APP_REPORT_PERIOD_DEFAULT);
+        return;
+    }
+
+    if (p.len != 2U)
+    {
+        printf("CFG: bad len=%u, default=%u\r\n",
+               (unsigned)p.len, (unsigned)APP_REPORT_PERIOD_DEFAULT);
+        return;
+    }
+
+    period = (uint16_t)(((uint16_t)p.data[0] << 8) | (uint16_t)p.data[1]);
+
+    if ((period < APP_REPORT_PERIOD_MIN) ||
+        (period > APP_REPORT_PERIOD_MAX))
+    {
+        printf("CFG: period=%u out of range, default=%u\r\n",
+               (unsigned)period, (unsigned)APP_REPORT_PERIOD_DEFAULT);
+        return;
+    }
+
+    g_report_period_ms = period;
+
+    printf("CFG: loaded period=%u from %c seq=%lu\r\n",
+           (unsigned)period,
+           (src == PARAM_SRC_A) ? 'A' : 'B',
+           (unsigned long)p.seq);
+}
+
+static uint8_t app_config_save_period(uint16_t period_ms)
+{
+    param_t p;
+    HAL_StatusTypeDef st;
+
+    p.version = PARAM_VERSION;
+    p.seq = 0U;
+    p.len = 2U;
+    memset(p.data, 0, sizeof(p.data));
+
+    p.data[0] = (uint8_t)(period_ms >> 8);
+    p.data[1] = (uint8_t)(period_ms & 0xFFU);
+
+    st = param_save(&p);
+
+    if (st != HAL_OK)
+    {
+        printf("CFG: save failed st=%d\r\n", (int)st);
+        return 3U;
+    }
+
+    return 0U;
 }
 
 
@@ -567,8 +719,53 @@ expected_seq = (uint8_t)(seq + 1U);
         break;
 
     case 0x02:
-        /* ��ѯ״̬ */
+    {
+        
+        
+         uint8_t status[4];
+
+        status[0] = 0x01U;
+        status[1] = (uint8_t)(app_frames & 0xFFU);
+        status[2] = (uint8_t)(protocol_crc_errors() & 0xFFU);
+        status[3] = (uint8_t)(seq_errors & 0xFFU);
+
+        app_send_frame((uint8_t)(cmd | 0x80U), seq, status, sizeof(status));
         break;
+    }
+            case 0x03:
+    {
+        uint8_t reply[3];
+        uint16_t period;
+        uint8_t status = 0x02U;
+
+        if (data_len == 2U)
+        {
+            period = (uint16_t)(((uint16_t)frame[3] << 8) | (uint16_t)frame[4]);
+
+            if ((period < APP_REPORT_PERIOD_MIN) ||
+                (period > APP_REPORT_PERIOD_MAX))
+            {
+                status = 0x01U;
+            }
+            else
+            {
+                status = app_config_save_period(period);
+
+                if (status == 0U)
+                {
+                    g_report_period_ms = (uint32_t)period;
+                }
+            }
+        }
+
+        reply[0] = status;
+        reply[1] = (uint8_t)(g_report_period_ms >> 8);
+        reply[2] = (uint8_t)(g_report_period_ms & 0xFFU);
+
+        app_send_frame((uint8_t)(cmd | 0x80U), seq, reply, sizeof(reply));
+        break;
+    }
+    
 
     default:
         /* δ֪���� */
@@ -1152,6 +1349,38 @@ static void param_test_demo(void)
 #endif
 
 
+uint8_t AppAdc_Read(uint16_t *pot_raw, uint16_t *temp_raw)
+{
+    uint32_t start;
+
+    if ((pot_raw == NULL) || (temp_raw == NULL))
+    {
+        return 0U;
+    }
+
+    adc_done = 0U;
+
+    if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, 2U) != HAL_OK)
+    {
+        return 0U;
+    }
+
+    start = HAL_GetTick();
+
+    while (adc_done == 0U)
+    {
+        if ((HAL_GetTick() - start) >= 10U)
+        {
+            (void)HAL_ADC_Stop_DMA(&hadc1);
+            return 0U;
+        }
+    }
+
+    *pot_raw = adc_buf[0];
+    *temp_raw = adc_buf[1];
+
+    return 1U;
+}
 
 
 /* USER CODE END 4 */

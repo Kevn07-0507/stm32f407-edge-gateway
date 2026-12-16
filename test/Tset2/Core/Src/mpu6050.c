@@ -1,6 +1,8 @@
 #include "mpu6050.h"
+#include <stdio.h>
 
 static I2C_HandleTypeDef *s_i2c = NULL;
+
 
 static HAL_StatusTypeDef mpu6050_write_reg(uint8_t reg, uint8_t val)
 {
@@ -29,18 +31,25 @@ static HAL_StatusTypeDef mpu6050_read_regs(uint8_t reg, uint8_t *buf, uint16_t l
 HAL_StatusTypeDef mpu6050_init(I2C_HandleTypeDef *hi2c)
 {
     uint8_t id = 0;
+    HAL_StatusTypeDef status;
 
     if (hi2c == NULL)
     {
         return HAL_ERROR;
     }
 
-    s_i2c = hi2c;
+    s_i2c = hi2c;  /* 先让驱动知道要用哪个 I2C 外设 */
 
-    if (mpu6050_read_regs(MPU6050_WHO_AM_I, &id, 1U) != HAL_OK)
+    status = mpu6050_read_regs(MPU6050_WHO_AM_I, &id, 1U);
+    if (status != HAL_OK)
     {
+        printf("MPU DBG: WHO_AM_I read failed, status=%d, i2c_err=0x%08lX\r\n",
+               (int)status,
+               (unsigned long)HAL_I2C_GetError(hi2c));
         return HAL_ERROR;
     }
+
+    printf("MPU DBG: WHO_AM_I read OK, id=0x%02X\r\n", (unsigned int)id);
 
     if (id != 0x68U)
     {
