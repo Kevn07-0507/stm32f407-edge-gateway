@@ -61,6 +61,7 @@
 #define APP_REPORT_PERIOD_DEFAULT  10U
 #define APP_REPORT_PERIOD_MIN       10U
 #define APP_REPORT_PERIOD_MAX     1000U
+#define APP_DEVICE_ID_DEFAULT  0x0000F407U
 
 
 /* USER CODE END PD */
@@ -119,6 +120,10 @@ extern osThreadId_t UartTaskHandle;
 
 volatile uint32_t g_report_period_ms = APP_REPORT_PERIOD_DEFAULT;
 
+volatile uint32_t g_device_id = APP_DEVICE_ID_DEFAULT;
+volatile uint32_t g_i2c_errors = 0U;
+
+
 
 /* USER CODE END PV */
 
@@ -142,6 +147,8 @@ static void param_test_demo(void);
 
 static void app_config_load(void);
 static uint8_t app_config_save_period(uint16_t period_ms);
+
+static void app_device_id_init(void);
 
 
 
@@ -290,6 +297,8 @@ else
 {
     printf("MPU6050 init fail\r\n");
 }
+
+app_device_id_init();
 app_config_load();
 
 
@@ -765,6 +774,25 @@ expected_seq = (uint8_t)(seq + 1U);
         app_send_frame((uint8_t)(cmd | 0x80U), seq, reply, sizeof(reply));
         break;
     }
+    
+        case 0x05:
+    {
+        uint8_t diag[8];
+
+        diag[0] = (uint8_t)(g_device_id >> 24);
+        diag[1] = (uint8_t)(g_device_id >> 16);
+        diag[2] = (uint8_t)(g_device_id >> 8);
+        diag[3] = (uint8_t)(g_device_id & 0xFFU);
+        diag[4] = (uint8_t)(g_i2c_errors >> 24);
+        diag[5] = (uint8_t)(g_i2c_errors >> 16);
+        diag[6] = (uint8_t)(g_i2c_errors >> 8);
+        diag[7] = (uint8_t)(g_i2c_errors & 0xFFU);
+
+        app_send_frame((uint8_t)(cmd | 0x80U), seq, diag, sizeof(diag));
+        break;
+    }
+    
+       
     
 
     default:
@@ -1381,6 +1409,55 @@ uint8_t AppAdc_Read(uint16_t *pot_raw, uint16_t *temp_raw)
 
     return 1U;
 }
+
+static void app_device_id_init(void)
+{
+    uint8_t buf[8];
+    const uint8_t magic[4] = {'D', 'E', 'V', '1'};
+    uint32_t id;
+
+    g_device_id = APP_DEVICE_ID_DEFAULT;
+
+    if (at24c02_init(&hi2c1) != HAL_OK)
+    {
+        g_i2c_errors++;
+        printf("DEV ID: EEPROM init failed, default=0x%08lX\r\n",
+               (unsigned long)g_device_id);
+        return;
+    }
+
+    if ((at24c02_read(0x00U, buf, 8U) == HAL_OK) &&
+        (memcmp(buf, magic, 4U) == 0))
+    {
+        id = ((uint32_t)buf[4] << 24) |
+             ((uint32_t)buf[5] << 16) |
+             ((uint32_t)buf[6] << 8)  |
+             ((uint32_t)buf[7]);
+
+        g_device_id = id;
+        printf("DEV ID: loaded 0x%08lX\r\n", (unsigned long)id);
+        return;
+    }
+
+    memcpy(buf, magic, 4U);
+    buf[4] = (uint8_t)(APP_DEVICE_ID_DEFAULT >> 24);
+    buf[5] = (uint8_t)(APP_DEVICE_ID_DEFAULT >> 16);
+    buf[6] = (uint8_t)(APP_DEVICE_ID_DEFAULT >> 8);
+    buf[7] = (uint8_t)(APP_DEVICE_ID_DEFAULT & 0xFFU);
+
+    if (at24c02_write(0x00U, buf, 8U) == HAL_OK)
+    {
+        g_device_id = APP_DEVICE_ID_DEFAULT;
+        printf("DEV ID: provisioned 0x%08lX\r\n", (unsigned long)g_device_id);
+    }
+    else
+    {
+        g_i2c_errors++;
+        printf("DEV ID: write failed, default=0x%08lX\r\n",
+               (unsigned long)g_device_id);
+    }
+}
+
 
 
 /* USER CODE END 4 */

@@ -31,6 +31,8 @@
 #include "protocol.h"
 #include "w6_can.h"
 #include "tim.h"
+#include "at24c02.h"
+#include <string.h>
 
 
 /* USER CODE END Includes */
@@ -55,6 +57,7 @@ typedef struct
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define UART_PREVIEW_PERIOD_MS  500U
+#define MONITOR_TICK_FLAG  (1U << 0)
 
 /* USER CODE END PD */
 
@@ -85,6 +88,13 @@ static sensor_msg_t s_latest_sample;
 static uint8_t s_latest_valid = 0U;
 static osMutexId_t s_snap_mutex;
 extern volatile uint32_t pwm_freq;
+
+static osMutexId_t s_i2c_mutex;
+extern volatile uint32_t g_i2c_errors;
+
+static osTimerId_t s_monitor_timer;
+
+extern volatile uint32_t g_device_id;
 
 
 /* USER CODE END Variables */
@@ -165,6 +175,18 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 void vApplicationStackOverflowHook(TaskHandle_t xTask, signed char *pcTaskName);
 
 /* USER CODE BEGIN 4 */
+
+static void monitor_timer_cb(void *argument)
+{
+    (void)argument;
+
+    if (MonitorTaskHandle != NULL)
+    {
+        (void)osThreadFlagsSet(MonitorTaskHandle, MONITOR_TICK_FLAG);
+    }
+}
+
+
 void vApplicationStackOverflowHook(TaskHandle_t xTask, signed char *pcTaskName)
 {
     (void)xTask;
@@ -200,6 +222,13 @@ void MX_FREERTOS_Init(void) {
   if (s_snap_mutex == NULL)
   {
     printf("SNAP mutex create failed\r\n");
+  }
+  
+    s_i2c_mutex = osMutexNew(NULL);
+
+  if (s_i2c_mutex == NULL)
+  {
+    printf("I2C mutex create failed\r\n");
   }
   /* USER CODE END RTOS_MUTEX */
 
@@ -252,6 +281,17 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
+  s_monitor_timer = osTimerNew(monitor_timer_cb, osTimerPeriodic, NULL, NULL);
+
+  if (s_monitor_timer != NULL)
+  {
+    (void)osTimerStart(s_monitor_timer, 1000U);
+  }
+  else
+  {
+    printf("MON timer create failed\r\n");
+  }
+  
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -550,16 +590,34 @@ void StartSensorTask(void *argument)
   sensor_msg_t oldest;
   uint8_t  prio;
   osStatus_t put_status;
+  HAL_StatusTypeDef read_status;
 
   (void)argument;
 
-  (void)mpu6050_read_raw(&raw);
+  
 
   next = osKernelGetTickCount();
 
   for (;;)
   {
-    if (mpu6050_read_raw(&raw) == HAL_OK)
+      
+     if (s_i2c_mutex != NULL)
+    {
+      (void)osMutexAcquire(s_i2c_mutex, osWaitForever);
+      read_status = mpu6050_read_raw(&raw);
+
+      if (read_status != HAL_OK)
+      {
+        g_i2c_errors++;
+      }
+
+      (void)osMutexRelease(s_i2c_mutex);
+    }
+    else
+    {
+      read_status = HAL_ERROR;
+    }
+    if (read_status == HAL_OK)
     {
       msg.tick = osKernelGetTickCount();
       msg.ax   = raw.ax;
@@ -608,6 +666,7 @@ void StartDiagTask(void *argument)
   /* Infinite loop */
     sensor_msg_t snap = {0};
   uint8_t valid;
+      uint8_t devbuf[8];
     
   (void)argument;
 
@@ -622,6 +681,30 @@ void StartDiagTask(void *argument)
       snap = s_latest_sample;
       valid = s_latest_valid;
       (void)osMutexRelease(s_snap_mutex);
+    }
+    
+        if (s_i2c_mutex != NULL)
+    {
+      (void)osMutexAcquire(s_i2c_mutex, osWaitForever);
+
+      if (at24c02_read(0x00U, devbuf, 8U) != HAL_OK)
+      {
+        g_i2c_errors++;
+      }
+      else
+      {
+        uint32_t id = ((uint32_t)devbuf[4] << 24) |
+                      ((uint32_t)devbuf[5] << 16) |
+                      ((uint32_t)devbuf[6] << 8)  |
+                      ((uint32_t)devbuf[7]);
+
+        if ((memcmp(devbuf, "DEV1", 4U) != 0) || (id != g_device_id))
+        {
+          g_i2c_errors++;
+        }
+      }
+
+      (void)osMutexRelease(s_i2c_mutex);
     }
 
     if (valid != 0U)
@@ -649,37 +732,43 @@ void StartMonitorTask(void *argument)
 {
   /* USER CODE BEGIN StartMonitorTask */
   /* Infinite loop */
+    uint32_t flags;
+
    (void)argument;
 
   for (;;)
   {
+    flags = osThreadFlagsWait(MONITOR_TICK_FLAG, osFlagsWaitAny, osWaitForever);
+
+    if ((flags & osFlagsError) != 0U)
+    {
+      osDelay(100U);
+      continue;
+    }
+
     monitor_count++;
 
-    /*printf("COUNT Ctrl=%lu Can=%lu Sensor=%lu Diag=%lu Mon=%lu\r\n",
-           (unsigned long)ctrl_count,
-           (unsigned long)can_count,
-           (unsigned long)sensor_count,
-           (unsigned long)diag_count,
-           (unsigned long)monitor_count);
-
-    printf("STACK Ctrl=%lu Can=%lu Sensor=%lu Diag=%lu Mon=%lu\r\n",
-           (unsigned long)osThreadGetStackSpace(CtrlTaskHandle),
-           (unsigned long)osThreadGetStackSpace(CanTaskHandle),
-           (unsigned long)osThreadGetStackSpace(SensorTaskHandle),
-           (unsigned long)osThreadGetStackSpace(DiagTaskHandle),
-           (unsigned long)osThreadGetStackSpace(MonitorTaskHandle));
-           
-    printf("SENSOR q=%lu drop=%lu\r\n",
-       (unsigned long)osMessageQueueGetCount(SensorQueueHandle),
-       (unsigned long)sensor_drop);    */
-
-    osDelay(1000);
+    if ((monitor_count % 5U) == 0U)
+    {
+      printf("MON cnt=%lu stack Ctrl=%lu Can=%lu Sensor=%lu Diag=%lu Mon=%lu q=%lu drop=%lu i2c=%lu\r\n",
+             (unsigned long)monitor_count,
+             (unsigned long)osThreadGetStackSpace(CtrlTaskHandle),
+             (unsigned long)osThreadGetStackSpace(CanTaskHandle),
+             (unsigned long)osThreadGetStackSpace(SensorTaskHandle),
+             (unsigned long)osThreadGetStackSpace(DiagTaskHandle),
+             (unsigned long)osThreadGetStackSpace(MonitorTaskHandle),
+             (unsigned long)osMessageQueueGetCount(SensorQueueHandle),
+             (unsigned long)sensor_drop,
+             (unsigned long)g_i2c_errors);
+    }
   }
   /* USER CODE END StartMonitorTask */
 }
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+
+
 
 /* USER CODE END Application */
 
