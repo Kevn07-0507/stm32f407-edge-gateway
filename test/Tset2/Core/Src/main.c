@@ -42,6 +42,8 @@
 #include "w6_d2.h"
 #include "w6_d3.h"
 #include "stm32f4xx_hal_conf.h"
+#include "fault_record.h"
+#include "fault_capture.h"
 
 
 /* USER CODE END Includes */
@@ -57,6 +59,7 @@
 #define PARAM_TEST_ENABLE 0
 #define W4_DEMO_ENABLE 0
 #define W6_RTOS_DEMO_ENABLE 0
+#define APP_FAULT_TEST_ENABLE   0
 
 #define APP_REPORT_PERIOD_DEFAULT  10U
 #define APP_REPORT_PERIOD_MIN       10U
@@ -200,6 +203,13 @@ int main(void)
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
   
+  fault_record_init();
+
+#if APP_FAULT_TEST_ENABLE
+  printf("APP: trigger HardFault test...\r\n");
+  app_trigger_hardfault();
+#endif
+  
   
   
 #if W4_DEMO_ENABLE
@@ -285,6 +295,14 @@ int main(void)
 
 #endif
 HAL_Delay(100);
+if (i2c1_bus_recover() == HAL_OK)
+  {
+      printf("I2C1 recover OK\r\n");
+  }
+  else
+  {
+      printf("I2C1 recover FAIL\r\n");
+  }
 
 
 

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tim.h"
+#include "boot_request.h"
 
 static CAN_HandleTypeDef s_hcan2;
 
@@ -54,6 +55,23 @@ HAL_StatusTypeDef W6_CanInit(void)
     filter.FilterIdLow = 0U;
     filter.FilterMaskIdHigh = (uint32_t)(0x124U << 5);
     filter.FilterMaskIdLow = 0x0000U;
+    filter.FilterFIFOAssignment = CAN_FILTER_FIFO0;
+    filter.FilterActivation = ENABLE;
+    filter.SlaveStartFilterBank = 14U;
+
+    if (HAL_CAN_ConfigFilter(&s_hcan2, &filter) != HAL_OK)
+    {
+        return HAL_ERROR;
+    }
+
+    /* Filter bank 15: exact match for standard ID 0x7E0 (boot request). */
+    filter.FilterBank = 15U;
+    filter.FilterMode = CAN_FILTERMODE_IDMASK;
+    filter.FilterScale = CAN_FILTERSCALE_32BIT;
+    filter.FilterIdHigh = (uint32_t)(0x7E0U << 5);
+    filter.FilterIdLow = 0U;
+    filter.FilterMaskIdHigh = (uint32_t)(0x7FFU << 5);
+    filter.FilterMaskIdLow = 0U;
     filter.FilterFIFOAssignment = CAN_FILTER_FIFO0;
     filter.FilterActivation = ENABLE;
     filter.SlaveStartFilterBank = 14U;
@@ -238,6 +256,20 @@ void W6_CanPollRx(void)
             printf("%02X ", (unsigned)data[i]);
         }
         printf("\r\n");
+
+        if ((rx.StdId == 0x7E0U) &&
+            (rx.IDE == CAN_ID_STD) &&
+            (rx.RTR == CAN_RTR_DATA) &&
+            (rx.DLC == 4U) &&
+            (data[0] == 0x42U) &&
+            (data[1] == 0x4FU) &&
+            (data[2] == 0x4FU) &&
+            (data[3] == 0x54U))
+        {
+            printf("CAN BOOT: request received -> reset to bootloader\r\n");
+            boot_request_set(BOOT_REQUEST_REASON_UPGRADE);
+            NVIC_SystemReset();
+        }
 
         if ((rx.StdId == 0x124U) &&
             (rx.IDE == CAN_ID_STD) &&

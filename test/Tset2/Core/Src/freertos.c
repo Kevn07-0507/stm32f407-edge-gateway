@@ -33,6 +33,8 @@
 #include "tim.h"
 #include "at24c02.h"
 #include <string.h>
+#include "app_boot_confirm.h"
+#include "app_watchdog.h"
 
 
 /* USER CODE END Includes */
@@ -95,6 +97,9 @@ extern volatile uint32_t g_i2c_errors;
 static osTimerId_t s_monitor_timer;
 
 extern volatile uint32_t g_device_id;
+
+static volatile uint8_t s_can_ready = 0U;
+static volatile uint8_t s_uart_ready = 0U;
 
 
 /* USER CODE END Variables */
@@ -368,6 +373,8 @@ void StartUartTask(void *argument)
     }
         protocol_init();
     printf("UART RX: ready\r\n");
+    
+        s_uart_ready = 1U;
   /* Infinite loop */
   for(;;)
   {
@@ -469,6 +476,8 @@ void StartCanTask(void *argument)
   }
 
   printf("CAN init OK, 500k normal\r\n");
+  
+      s_can_ready = 1U;
   next_tick = osKernelGetTickCount();
   last_tx = next_tick;
   
@@ -646,6 +655,10 @@ void StartSensorTask(void *argument)
     #endif
           sensor_count++;
     }
+    else
+    {
+      next = osKernelGetTickCount();
+    }
 
     next += 10U;
     osDelayUntil(next);
@@ -733,6 +746,13 @@ void StartMonitorTask(void *argument)
   /* USER CODE BEGIN StartMonitorTask */
   /* Infinite loop */
     uint32_t flags;
+    uint8_t confirm_valid;
+    uint32_t last_sensor_count = 0U;
+    uint32_t last_ctrl_count = 0U;
+    uint32_t last_can_count = 0U;
+    uint32_t cur_sensor_count;
+    uint32_t cur_ctrl_count;
+    uint32_t cur_can_count;
 
    (void)argument;
 
@@ -747,6 +767,47 @@ void StartMonitorTask(void *argument)
     }
 
     monitor_count++;
+    
+     /* 读取最新样本是否有效（用快照互斥量保护） */
+    confirm_valid = 0U;
+    if (s_snap_mutex != NULL)
+    {
+      (void)osMutexAcquire(s_snap_mutex, osWaitForever);
+      confirm_valid = s_latest_valid;
+      (void)osMutexRelease(s_snap_mutex);
+    }
+
+    /* 自检：有效采样 + CAN 初始化成功 + UART 接收就绪 */
+    if ((s_can_ready != 0U) &&
+        (s_uart_ready != 0U) &&
+        (confirm_valid != 0U))
+    {
+      app_boot_confirm_try();
+    }
+    
+    /* 读取关键任务计数器（每秒一次） */
+    cur_sensor_count = sensor_count;
+    cur_ctrl_count   = ctrl_count;
+    cur_can_count    = can_count;
+
+    /* 健康喂狗条件：
+     * 1) CAN 初始化成功、UART 接收就绪、有有效样本；
+     * 2) SensorTask / CtrlTask / CanTask 计数在这一秒内都有增长，
+     *    说明关键任务真的在推进，而不是只有定时器在跑。
+     */
+    if ((s_can_ready != 0U) &&
+        (s_uart_ready != 0U) &&
+        (confirm_valid != 0U) &&
+        (cur_sensor_count != last_sensor_count) &&
+        (cur_ctrl_count != last_ctrl_count) &&
+        (cur_can_count != last_can_count))
+    {
+      app_watchdog_feed();
+    }
+
+    last_sensor_count = cur_sensor_count;
+    last_ctrl_count   = cur_ctrl_count;
+    last_can_count    = cur_can_count;
 
     if ((monitor_count % 5U) == 0U)
     {
