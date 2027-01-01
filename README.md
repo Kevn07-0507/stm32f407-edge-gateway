@@ -72,8 +72,7 @@
    │  ├─ Drivers/, Middlewares/
    │  ├─ MDK-ARM/Tset2.uvprojx     # Targets: Tset2 / App_A / App_B
    │  ├─ Tset2.ioc
-   │  ├─ py/                       # pack_app.py / ota_tool.py / can_capture.py
-   │  └─ docs/                     # 项目全貌、协议帧表、UDS 指南、面试整理等
+   │  └─ py/                       # pack_app.py / ota_tool.py / can_capture.py
    └─ Test2_Boot/                  # Bootloader（裸机）
       ├─ Core/Inc, Core/Src
       ├─ Drivers/
@@ -81,11 +80,6 @@
       ├─ Test2_Boot.ioc
       └─ EWARM/
 ```
-
-详细架构、OC/OTA 状态机、逐文件说明与日志速查见：
-
-- `test/Tset2/docs/project_full_overview.md`
-- `test/Tset2/docs/phase_a_frame_table.md`
 
 ---
 
@@ -166,7 +160,7 @@ python py\ota_tool.py --target A --hex path\to\custom.hex
 python py\can_capture.py
 ```
 
-抓取 20 s 数据写入 `docs/can_capture_10ms_20261216.csv`，输出 `0x123` 帧间隔统计。
+抓取 20 s 数据并输出 `0x123` 帧间隔统计。
 
 ### UART 协议测试
 
