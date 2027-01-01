@@ -4,7 +4,7 @@
 
 基于 **STM32F407ZGT6 + FreeRTOS** 的嵌入式数据采集与控制节点，支持 CAN 周期遥测/PWM 控制、UART 配置诊断、外部 Flash 参数 A/B 掉电保存，并通过独立 Bootloader 实现 **ISO-TP / UDS over CAN** 的 A/B 双槽固件升级与 IWDG 失败自动回滚。
 
-> 当前状态：STM32 下位机业务、Bootloader、本地 CAN UDS OTA 与回滚链路已实现并实测；远程 OTA 网关（局域网 SSH/SFTP + PCAN）与 i.MX6ULL 网关部分尚未实现。
+> 当前状态：STM32 下位机业务、Bootloader、本地 CAN UDS OTA 与回滚链路已实现并实测。
 
 ---
 
@@ -188,8 +188,7 @@ python test\uart_debugger.py --help
 
 ## 已知限制
 
-- 远程 OTA 网关（第二台电脑经局域网 SSH/SFTP → 接 PCAN 的网关调用同一 `ota_tool.py`）未实现；i.MX6ULL/Linux 网关部分未实现。
-- UDS 未实现 `0x22` 读版本/槽状态、`0x27` 台架授权、`0x31` 例程控制；`0x37` 为项目自定义 `37 + CRC32`。
+- UDS `0x37` 为项目自定义 `37 + CRC32` 格式。
 - CRC32 仅用于完整性检错，无固件签名/安全启动/防回滚版本策略。
 - Boot 每个 `TransferData` 会全量打印 258 字节 `ISOTP MF RX`/`UDS RX`；CAN 发送等待邮箱采用 100 ms 忙等。
 - 元数据扇区最多 1365 条记录且无 GC，当前 `next_free=44`。
