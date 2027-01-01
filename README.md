@@ -4,7 +4,7 @@
 
 基于 **STM32F407ZGT6 + FreeRTOS** 的嵌入式数据采集与控制节点，支持 CAN 周期遥测/PWM 控制、UART 配置诊断、外部 Flash 参数 A/B 掉电保存，并通过独立 Bootloader 实现 **ISO-TP / UDS over CAN** 的 A/B 双槽固件升级与 IWDG 失败自动回滚。
 
-> 当前状态：STM32 下位机业务、Bootloader、本地 CAN UDS OTA 与回滚链路已实现并实测；远程 OTA 网关（局域网 SSH/SFTP + PCAN）与 i.MX6ULL 网关部分属于后续规划。
+> 当前状态：STM32 下位机业务、Bootloader、本地 CAN UDS OTA 与回滚链路已实现并实测；远程 OTA 网关（局域网 SSH/SFTP + PCAN）与 i.MX6ULL 网关部分尚未实现。
 
 ---
 
@@ -65,7 +65,6 @@
 └─ test/
    ├─ protocol_test.py             # UART 协议/坏 CRC/压力测试脚本
    ├─ uart_debugger.py             # 通用串口调试/自动收发脚本
-   ├─ python_basics_practice.ipynb # 学习练习（非固件运行依赖）
    ├─ Test1/                       # 早期 GPIO/时钟/tick 基础实验工程
    ├─ Tset2/                       # 业务 App（FreeRTOS）
    │  ├─ Core/Inc, Core/Src
@@ -133,15 +132,15 @@ CONFIRMED(B)                         ROLLBACK → CONFIRMED(A) → 跳转 A
 ### 打包镜像
 
 ```powershell
-cd E:\stmf407\Project\test\Tset2
+cd test/Tset2
 python py\pack_app.py
 ```
 
-`pack_app.py` 读取 `MDK-ARM/Tset2/Tset2_AppA.hex` / `Tset2_AppB.hex`，输出连续 bin 到 `E:\stmf407\releases\app_slots_20261218\app_a.bin` / `app_b.bin`，并校验 Intel HEX、槽地址范围、MSP/Reset/Thumb 位与整包 CRC32。
+`pack_app.py` 读取 `MDK-ARM/Tset2/Tset2_AppA.hex` / `Tset2_AppB.hex`，输出连续 bin 到 `releases/app_slots_20261218/app_a.bin` / `app_b.bin`，并校验 Intel HEX、槽地址范围、MSP/Reset/Thumb 位与整包 CRC32。
 
 ### CAN OTA 升级
 
-1. 用 PCAN 连接 STM32 CAN2（CANH/CANL，两端 120 Ω 终端合理），确认 500 kbit/s 能看到 `0x122/0x123`。
+1. 用 PCAN 连接 STM32 CAN2（CANH/CANL，两端 120 Ω 终端电阻），确认 500 kbit/s 能看到 `0x122/0x123`。
 2. **关闭 PCAN-View**（释放 PCAN 设备）；串口助手打开 USART1 115200 观察 Boot/App 日志。
 3. 在 `test/Tset2` 目录运行：
 
@@ -180,20 +179,19 @@ python test\uart_debugger.py --help
 | 备份槽 | App B：`size=40180`，`CRC32=0x69AB2AB4`，`MSP=0x20005718`，`Reset=0x08040279` |
 | 双向 OTA | B→A、A→B 均成功并确认 `APP CONFIRM ... state=CONFIRMED` |
 | IWDG 失败回滚 | 旧 App_A（`36868 / 0x3B142889`）刷入后不确认/不喂狗，约 4 s 后 `RESET: ... iwdg=1`，Boot `ROLLBACK: append seq=36 state=CONFIRMED(B) -> OK` 并跳回 App_B |
-| 恢复现代 A | 再次 `ota_tool.py --target A` 恢复现代 App_A，`PENDING→TRIAL→CONFIRMED(A)`，业务正常 |
+| 恢复新版 App_A | 再次 `ota_tool.py --target A` 恢复新版 App_A，`PENDING→TRIAL→CONFIRMED(A)`，业务正常 |
 | HardFault 记录 | App HardFault 现场写入备份 SRAM，复位后 Boot 打印 `FAULT:` 并清除 |
 | I2C 恢复 | 启动 `I2C1 recover OK`，复位打断 I2C 后 MPU6050/AT24C02 正常 |
 | 参数持久化 | `CFG: loaded period=10 from B seq=22`；坏槽回退已测 |
 
 ---
 
-## 已知限制与后续计划
+## 已知限制
 
 - 远程 OTA 网关（第二台电脑经局域网 SSH/SFTP → 接 PCAN 的网关调用同一 `ota_tool.py`）未实现；i.MX6ULL/Linux 网关部分未实现。
 - UDS 未实现 `0x22` 读版本/槽状态、`0x27` 台架授权、`0x31` 例程控制；`0x37` 为项目自定义 `37 + CRC32`。
 - CRC32 仅用于完整性检错，无固件签名/安全启动/防回滚版本策略。
-- 待补测试：坏 CRC `0x37` 负响应专项、128 KiB 槽容量压力测试、下载中途真实掉电/断链矩阵、远程 OTA 全链路。
-- Boot 每个 `TransferData` 会全量打印 258 字节 `ISOTP MF RX`/`UDS RX`，后续可改摘要打印；CAN 发送等待邮箱采用 100 ms 忙等，后续可改非阻塞/中断发送。
+- Boot 每个 `TransferData` 会全量打印 258 字节 `ISOTP MF RX`/`UDS RX`；CAN 发送等待邮箱采用 100 ms 忙等。
 - 元数据扇区最多 1365 条记录且无 GC，当前 `next_free=44`。
 - 首次元数据初始化常量仍为旧 App_A 参数（`36868 / 0x3B142889`），仅元数据扇区全空时使用。
 
